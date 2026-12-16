@@ -67,7 +67,7 @@ const footer = (ed: number, page: number, light = false) =>
 function textBlocks(c: Company, images: Record<string, ImageInfo>): Raw {
   return html`
     <header class="ps-head">
-      ${images[c.logo] ? html`<div class="ps-logo">${img(images[c.logo], `${c.name} logo`, '')}</div>` : ''}
+      ${images[c.logo] ? html`<div class="ps-logo">${img(images[c.logo], `${c.name} logo`, '')}</div>` : html`<div class="ps-logo is-empty"></div>`}
       <div><h2 class="ps-name">${c.name}</h2><p class="ps-place">${c.city} | ${c.region}</p></div>
     </header>
     <p class="ps-intro">${c.intro_parts.map((p) => (p.bold ? html`<strong>${p.text}</strong>` : html`${p.text}`))}</p>

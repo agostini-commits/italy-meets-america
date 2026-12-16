@@ -165,5 +165,14 @@ img { max-width: 100%; height: auto; display: block; }
 .ed-stage [data-go]:hover { outline: 2px dashed var(--gold); outline-offset: 3px; }
 .ed-stage .card-photo[data-go]:hover { outline-offset: -6px; outline-color: #fff; }
 .ed-stage .card-section[data-go]:hover:has([data-go]:hover), .ed-stage .card-signature:hover:has(li:hover), .ed-stage .card-contacts:hover:has([data-go]:hover) { outline: none; }
+/* editor preview: the empty logo place is shown */
+.ed-stage .card-logo.is-empty { border: 1.5px dashed #d93025; background: #fff8f7; display: grid; place-items: center; }
+.ed-stage .card-logo.is-empty::after { content: 'LOGO'; font: 700 10px var(--sans); letter-spacing: .1em; color: #d93025; }
 .ed-field.is-flash { animation: ed-flash 1.6s ease-out; }
 @keyframes ed-flash { 0%, 30% { background: #fdf1d6; box-shadow: 0 0 0 6px #fdf1d6; } 100% { background: transparent; box-shadow: 0 0 0 6px transparent; } }
+
+/* generic link (AGO 16/12) */
+.ed-banner.is-error { border-left-color: #d93025; background: #fff8f7; }
+.ed-link-row { display: flex; gap: 8px; margin-top: 8px; }
+.ed-link-row input { flex: 1; min-width: 0; font: 13px var(--sans); padding: 7px 9px; border: 1px solid #c9c1b2; border-radius: 6px; background: #fff; }
+.ed-choice { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 20px; }

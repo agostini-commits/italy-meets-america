@@ -28,6 +28,7 @@ function onOpen() {
     .addSeparator()
     .addItem('Update the InDesign folder', 'imaInDesignExport')
     .addSeparator()
+    .addItem('Generic link for new companies', 'imaEditorGenericLink')
     .addItem('New company (editor link)', 'imaEditorNewCompany')
     .addItem('Send the editor link to the client (selected row)', 'imaEditorSendLink')
     .addItem('Create the missing editor links', 'imaEditorLinks')

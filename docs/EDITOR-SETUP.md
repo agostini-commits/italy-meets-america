@@ -54,6 +54,25 @@ GitHub → repository → **Settings → Secrets and variables → Actions → V
 nome `EDITOR_API_URL`, valore l'URL `/exec`. Poi **Publish to site** (o un merge su `main`): da quel momento
 la pagina `/edit/` parla con il foglio.
 
+## Link generico per le nuove aziende (AGO 16/12)
+
+`https://italy-meets-america.netlify.app/edit/?invito=<codice>` (menu *Generic link for new companies*; il codice è in
+Lists `editor_invite_code`). Sostituisce il link al form: chi lo apre vede una scheda vuota, con il **referente** in
+alto. Al primo salvataggio con nome dell'azienda + email del referente lo script crea la riga (`to_client`, pacchetto
+vuoto, nota "card started from the generic link"), genera il suo codice personale, manda il link a quell'email e la
+pagina passa al link personale (che il browser ricorda: riaprendo il link generico propone «Riprendi la scheda»).
+Un'email già presente nell'edizione non crea una seconda riga: il link esistente arriva a quella email (mai a schermo).
+Massimo 40 nuove schede l'ora. `editor_notify_email` (facoltativo) riceve un avviso per ogni nuova scheda: ricordarsi
+di impostare il pacchetto. Per disattivare il link: cambiate o svuotate `editor_invite_code`.
+Prova: `/edit/?mock=new`.
+
+## Commerciale in copia (AGO 16/12)
+
+Scheda **Lists**, colonne **H** `commerciale` (nome e cognome) e **I** `commerciale_email`: i commerciali Forbes Italia
+(dal CRM). Nel modulo il cliente sceglie il suo commerciale (sezione Referente, obbligatorio); lo script scrive l'email in
+`_commerciale_email` della riga e la mette **in copia** di tutte le email al cliente (link personale, link generico,
+richiesta di modifiche). Le revisioni vanno sempre a ravenna@bfcmedia.com (giornalista) e grafica@bfcmedia.com (grafica).
+
 ## Uso
 
 - **Nuova azienda**: menu *New company (editor link)* → nome e email del referente → riga in `draft` con il link.

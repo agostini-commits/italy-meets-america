@@ -29,6 +29,8 @@
 .card-body { padding: 26px var(--pad) 40px; }
 .card-head { display: flex; align-items: center; gap: 16px; padding-bottom: 18px; border-bottom: var(--rule); }
 .card-logo { flex: 0 0 auto; width: 84px; }
+/* AGO 16/12: the logo always has its place left of the name; without a logo the space stays empty */
+.card-logo.is-empty { height: 64px; }
 .card-logo img { width: 100%; height: auto; max-height: 64px; object-fit: contain; background: none !important; }
 .card-id { min-width: 0; }
 .card-name { margin: 0; font: 700 34px/1.05 var(--serif); letter-spacing: -.01em; overflow-wrap: anywhere; }
@@ -139,6 +141,7 @@
   .card-head { gap: 3cqi; }
   .card-logo { width: 8.5cqi; }
   .card-logo img { max-height: 5.5cqi; }
+  .card-logo.is-empty { height: 5.5cqi; }
   .card-name { font-size: calc(var(--u) * 2.9); }
   .card-place { font-size: var(--u); letter-spacing: .03em; color: var(--ink); margin-top: .25em; }
 

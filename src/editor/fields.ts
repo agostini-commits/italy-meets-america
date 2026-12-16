@@ -14,7 +14,7 @@ export interface Field {
   max?: number;
   required?: boolean;
   /** options come from the sheet lists */
-  list?: 'sectors' | 'regions';
+  list?: 'sectors' | 'regions' | 'sales';
   /** shown in the card (english) or only for the team */
   english?: boolean;
   rows?: number;
@@ -107,6 +107,7 @@ export const SECTIONS: Section[] = [
     fields: [
       { key: '_client_contact_name', label: 'Nome e cognome', type: 'text', max: 80, required: true },
       { key: '_client_contact_email', label: 'Email', help: 'Riceve le comunicazioni sulla scheda.', type: 'email', required: true },
+      { key: '_commerciale', label: 'Il vostro commerciale Forbes Italia', help: 'La persona di Forbes Italia con cui avete parlato: riceve in copia le comunicazioni sulla scheda.', type: 'select', list: 'sales', required: true },
     ],
   },
 ];

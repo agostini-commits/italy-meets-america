@@ -22,6 +22,17 @@
  *   journalist_email  default journalist for the review (a row can have its own in _journalist_email)
  *   designer_email    default graphic designer (a row can have its own in _designer_email)
  *   editor_url        optional, default https://italy-meets-america.netlify.app/edit/
+ *   editor_invite_code  code of the GENERIC link for new companies (/edit/?invito=<code>), menu "Generic link";
+ *                       change it (or empty it) to switch the old generic link off
+ *   editor_notify_email optional: who is told when a new company starts from the generic link
+ *   columns H "commerciale" / I "commerciale_email": the Forbes Italia sales people (from the CRM). The client picks
+ *                       the name in the editor (_commerciale); the script writes the e-mail in _commerciale_email and
+ *                       puts it in copy of every e-mail to the client (AGO 16/12)
+ *
+ * Generic link (AGO 16/12): /edit/?invito=<code> opens an empty card. When the company has written its name and
+ * the e-mail of its contact person, the first save creates its row (to_client) with its own token: the page moves
+ * to /edit/?k=<token> and the personal link goes to that e-mail. An e-mail already in the sheet gets its existing
+ * link by e-mail (never on screen). At most 40 new cards an hour.
  */
 var IMA_ED = {
   SHEET_ID: '15YCZ1CYHhVl9hOGppfjQOQt8_ToyUsPOeoBenA6RxKg',
@@ -36,14 +47,16 @@ var IMA_ED = {
     'us_event_3_name', 'us_event_3_url', 'us_event_4_name', 'us_event_4_url',
     'what_they_bring', 'company_legal_name', 'address_street', 'address_city', 'country', 'email_1', 'email_2',
     'website', 'social_facebook', 'social_instagram', 'social_linkedin', 'social_youtube', 'social_whatsapp',
-    'photo_alt', 'photo_credit', '_client_contact_name', '_client_contact_email',
+    'photo_alt', 'photo_credit', '_client_contact_name', '_client_contact_email', '_commerciale',
   ],
   IMAGE_SLOTS: ['photo', 'logo', 'gallery_1', 'gallery_2'],
   // Internal columns the editor needs: added at the end of "Companies" when missing (never imported: "_").
   COLUMNS: ['_client_contact_name', '_client_contact_email', '_client_approved_on', '_edit_token', '_editor_link',
     '_journalist_email', '_designer_email', '_review_token_journalist', '_review_token_designer',
-    '_journalist_approved_on', '_designer_approved_on', '_internal_notes', '_updated_at'],
+    '_journalist_approved_on', '_designer_approved_on', '_internal_notes', '_updated_at', '_commerciale', '_commerciale_email'],
   ROLES: { journalist: 'the journalist', designer: 'the graphic designer' },
+  // AGO 16/12: always these two (also in Lists journalist_email / designer_email)
+  REVIEWERS: { journalist: 'ravenna@bfcmedia.com', designer: 'grafica@bfcmedia.com' },
   // Same limits as src/schema.ts (LIMITS)
   MAX: { headline: 32, intro: 730, mission: 60, vision: 60, quote: 90, who_should_connect: 120, what_to_discover: 120,
     signature: 40, us_event_name: 60, what_they_bring: 250, photo_alt: 125 },
@@ -73,6 +86,7 @@ function imaJson_(obj) {
 }
 
 function imaEditorHandle_(req) {
+  if (req.action === 'start' || req.action === 'create') return imaEdGeneric_(req);
   var k = String(req.k || '');
   if (!/^[A-Za-z0-9]{24,}$/.test(k)) return { ok: false, error: 'link' };
   var t = imaEdTable_();
@@ -105,6 +119,8 @@ function imaEdTable_() {
   var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
   var missing = IMA_ED.COLUMNS.filter(function (c) { return head.indexOf(c) < 0; });
   if (missing.length) {
+    var need = head.length + missing.length - sh.getMaxColumns();
+    if (need > 0) sh.insertColumnsAfter(sh.getMaxColumns(), need);
     sh.getRange(1, head.length + 1, 1, missing.length).setValues([missing]);
     head = head.concat(missing);
   }
@@ -151,7 +167,21 @@ function imaEdLists_(ss) {
   return {
     sectors: rows.map(function (r) { return r[0]; }).filter(String),
     regions: rows.map(function (r) { return r[1]; }).filter(String),
+    sales: rows.map(function (r) { return r[7] || ''; }).filter(String),
   };
+}
+
+/** E-mail of a sales person (Lists H → I), '' when the name is not in the list. */
+function imaEdSalesEmail_(ss, name) {
+  if (!name) return '';
+  var rows = ss.getSheetByName('Lists').getDataRange().getDisplayValues();
+  for (var i = 1; i < rows.length; i++) if (String(rows[i][7]).trim() === String(name).trim()) return String(rows[i][8] || '').trim();
+  return '';
+}
+
+/** Copy of every e-mail to the client: the sales person of the row. */
+function imaEdCc_(t, found) {
+  return imaEdStr_(imaEdGet_(t, found, '_commerciale_email')) || imaEdSalesEmail_(t.ss, imaEdStr_(imaEdGet_(t, found, '_commerciale')));
 }
 
 function imaEdSetting_(ss, key) {
@@ -215,6 +245,7 @@ function imaEdWrite_(t, found, fields) {
     try { t.sh.getRange(found.row, c + 1).setValue(clean[f]); found.values[c] = clean[f]; }
     catch (err) { refused.push(f); } // e.g. a value outside a drop-down list
   });
+  if ('_commerciale' in clean) imaEdSet_(t, found.row, '_commerciale_email', imaEdSalesEmail_(t.ss, clean._commerciale));
   // The id follows the name until the card is approved the first time.
   if (!imaEdStr_(imaEdGet_(t, found, 'id')) && clean.name) imaEdSet_(t, found.row, 'id', imaSlug_(clean.name));
   imaEdSet_(t, found.row, '_updated_at', imaEdNow_());
@@ -351,7 +382,7 @@ function imaEdApprove_(t, found, fields) {
 
   // E-mails outside the lock; a failed e-mail does not undo the approval (it goes in the notes).
   ['journalist', 'designer'].forEach(function (role) {
-    var to = imaEdStr_(imaEdGet_(t, found, '_' + role + '_email')) || imaEdSetting_(t.ss, role + '_email');
+    var to = imaEdStr_(imaEdGet_(t, found, '_' + role + '_email')) || imaEdSetting_(t.ss, role + '_email') || IMA_ED.REVIEWERS[role];
     if (!to) { imaEdNote_(t, found, 'No ' + role + ' e-mail (Lists → ' + role + '_email): review link not sent'); return; }
     try {
       MailApp.sendEmail({
@@ -366,6 +397,97 @@ function imaEdApprove_(t, found, fields) {
     } catch (err) { imaEdNote_(t, found, 'Review e-mail to ' + to + ' not sent: ' + err.message); }
   });
   return { ok: true, state: imaEdFresh_(t, found) };
+}
+
+// --- generic link: a new company creates its own card ---------------------------------------------
+
+function imaEdGeneric_(req) {
+  var ss = imaEdSs_();
+  var code = imaEdSetting_(ss, 'editor_invite_code');
+  if (!code || String(req.invite || '') !== code) return { ok: false, error: 'invite' };
+  var edition = Number(imaEdSetting_(ss, 'current_edition')) || 2026;
+  if (req.action === 'start') return { ok: true, edition: edition, lists: imaEdLists_(ss) };
+
+  var f = req.fields || {};
+  var name = String(f.name || '').trim();
+  var email = String(f._client_contact_email || '').trim().toLowerCase();
+  if (!name || !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) return { ok: false, error: 'incomplete' };
+
+  var cache = CacheService.getScriptCache();
+  var count = Number(cache.get('ima-generic-count') || 0);
+  if (count >= 40) return { ok: false, error: 'busy' };
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  var t, tok, link, id;
+  try {
+    t = imaEdTable_();
+    var data = t.sh.getDataRange().getValues();
+    for (var r = 1; r < data.length; r++) {
+      if (String(data[r][t.col('_client_contact_email')]).trim().toLowerCase() === email && String(data[r][t.col('edition')]) === String(edition)) {
+        // already there: the link goes to that e-mail, never on screen (anyone could type someone else's e-mail)
+        var old = String(data[r][t.col('_edit_token')]);
+        if (!old) { old = imaEdToken_(); t.sh.getRange(r + 1, t.col('_edit_token') + 1).setValue(old); t.sh.getRange(r + 1, t.col('_editor_link') + 1).setValue(imaEdLink_(ss, old)); }
+        imaEdSendLink_(ss, email, String(data[r][t.col('_client_contact_name')]), String(data[r][t.col('name')]), imaEdLink_(ss, old), true, String(data[r][t.col('_commerciale_email')]));
+        return { ok: false, error: 'exists' };
+      }
+    }
+    var taken = {};
+    data.forEach(function (row) { if (String(row[t.col('edition')]) === String(edition)) taken[String(row[t.col('id')])] = true; });
+    var base = imaSlug_(name) || 'company';
+    id = base; var n = 2;
+    while (taken[id]) id = base + '-' + n++;
+    tok = imaEdToken_();
+    link = imaEdLink_(ss, tok);
+    var row = { id: id, edition: edition, status: 'to_client', country: 'Italy', _edit_token: tok, _editor_link: link,
+      _updated_at: imaEdNow_(), _internal_notes: imaEdNow_() + ' card started from the generic link' };
+    var clean = imaEdClean_(f);
+    Object.keys(clean).forEach(function (k) { row[k] = clean[k]; });
+    row._client_contact_email = email;
+    row._commerciale_email = imaEdSalesEmail_(ss, row._commerciale);
+    t.sh.appendRow(t.head.map(function (h) { return h in row ? row[h] : ''; }));
+    cache.put('ima-generic-count', String(count + 1), 3600);
+  } finally { lock.releaseLock(); }
+
+  imaEdSendLink_(ss, email, String(f._client_contact_name || ''), name, link, false, imaEdSalesEmail_(ss, String(f._commerciale || '')));
+  var notify = imaEdSetting_(ss, 'editor_notify_email');
+  if (notify) {
+    try {
+      MailApp.sendEmail({ to: notify, subject: 'Italy meets America – nuova scheda: ' + name,
+        htmlBody: imaEdMail_('Ciao,', '<b>' + imaEdEsc_(name) + '</b> (' + imaEdEsc_(email) + ') ha iniziato una scheda dal link generico. ' +
+          'Ricordati di impostare il <b>pacchetto</b> nella riga del foglio.', link, 'Vedi la scheda') });
+    } catch (err) { /* the card is created anyway */ }
+  }
+  return { ok: true, k: tok, id: id, link: link };
+}
+
+function imaEdSendLink_(ss, to, person, company, link, again, cc) {
+  try {
+    MailApp.sendEmail({
+      to: to,
+      cc: cc || '',
+      subject: 'Italy meets America – il link della vostra scheda' + (company ? ' (' + company + ')' : ''),
+      htmlBody: imaEdMail_('Gentile ' + imaEdEsc_(person || 'cliente') + ',',
+        (again ? 'per questa email esiste già una scheda dello yearbook <i>Italy meets America</i> di Forbes Italia' + (company ? ' (<b>' + imaEdEsc_(company) + '</b>)' : '') + '. Ecco il link per riprenderla.'
+          : 'avete iniziato la scheda di <b>' + imaEdEsc_(company) + '</b> per lo yearbook <i>Italy meets America</i> di Forbes Italia. ' +
+            'Questo è il vostro link personale: conservatelo, vi serve per tornare a completarla quando volete.') +
+        '<br><br>Quando tutto è completo premete <b>Approva</b>: la scheda passa alla nostra redazione e non sarà più modificabile.',
+        link, 'Apri la scheda'),
+    });
+  } catch (err) { Logger.log('link e-mail to ' + to + ' not sent: ' + err); }
+}
+
+/** Menu: the generic link for new companies (the code is created the first time). */
+function imaEditorGenericLink() {
+  var ss = imaEdSs_();
+  var code = imaEdSetting_(ss, 'editor_invite_code');
+  if (!code) {
+    code = 'ima' + imaEdToken_().slice(0, 10);
+    ss.getSheetByName('Lists').appendRow(['', '', '', '', 'editor_invite_code', code]);
+  }
+  var link = (imaEdSetting_(ss, 'editor_url') || IMA_ED.EDITOR_URL) + '?invito=' + code;
+  imaFormSay_('Generic link for new companies:\n\n' + link + '\n\nEvery company that opens it starts a new card (row in "to_client") ' +
+    'and gets its own personal link by e-mail. To switch this link off, change or empty editor_invite_code in the Lists tab.');
 }
 
 /** Journalist or designer: approve, or ask the client for changes (the card opens again). */
@@ -405,6 +527,7 @@ function imaEdReview_(t, found, decision, note) {
       try {
         MailApp.sendEmail({
           to: to,
+          cc: imaEdCc_(t, found),
           subject: 'Italy meets America – ' + name + ': qualche modifica alla scheda',
           htmlBody: imaEdMail_('Gentile ' + imaEdEsc_(imaEdStr_(imaEdGet_(t, found, '_client_contact_name')) || 'cliente') + ',',
             'la redazione di Forbes Italia ha riaperto la vostra scheda per alcune modifiche:<br><br><i>' + imaEdEsc_(note || '—') + '</i><br><br>' +
@@ -516,8 +639,10 @@ function imaEditorSendLink() {
   var link = imaEdLink_(t.ss, tok);
   t.sh.getRange(r, t.col('_editor_link') + 1).setValue(link);
   if (ui.alert('Send the editor link', 'Send the link of "' + v('name') + '" to ' + to + '?', ui.ButtonSet.YES_NO) !== ui.Button.YES) return;
+  var cc = v('_commerciale_email') || imaEdSalesEmail_(t.ss, v('_commerciale'));
   MailApp.sendEmail({
     to: to,
+    cc: cc,
     subject: 'Italy meets America 2026 – la vostra scheda per lo yearbook Forbes Italia',
     htmlBody: imaEdMail_('Gentile ' + imaEdEsc_(v('_client_contact_name') || 'cliente') + ',',
       'ecco il link per compilare la scheda di <b>' + imaEdEsc_(v('name')) + '</b> nello yearbook <i>Italy meets America</i> di Forbes Italia.<br>' +
@@ -527,5 +652,5 @@ function imaEditorSendLink() {
       link, 'Compila la scheda'),
   });
   if (IMA_ED.EDITABLE.indexOf(v('status')) >= 0) t.sh.getRange(r, t.col('status') + 1).setValue('to_client');
-  t.ss.toast('Link sent to ' + to, 'Italy meets America', 6);
+  t.ss.toast('Link sent to ' + to + (cc ? ' (cc ' + cc + ')' : ''), 'Italy meets America', 6);
 }
