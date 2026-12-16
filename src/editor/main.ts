@@ -118,7 +118,6 @@ function layout(): Raw {
       <form method="dialog">
         <h2>Approvare la scheda?</h2>
         <p>Dopo l’approvazione la scheda passa alla redazione e alla grafica di Forbes Italia per l’ultima revisione e <b>non potrete più modificarla</b>.</p>
-        <p class="ed-muted">Se serviranno correzioni, sarà Forbes Italia a riaprirla e vi avviseremo via email.</p>
         <div class="ed-dialog-actions">
           <button value="cancel" class="ed-btn">Annulla</button>
           <button value="ok" class="ed-btn ed-btn-primary">Sì, approvo</button>
