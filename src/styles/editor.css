@@ -122,8 +122,14 @@ img { max-width: 100%; height: auto; display: block; }
 
 /* approve */
 .ed-approve { position: sticky; bottom: 0; z-index: 5; padding: 14px 0 18px; background: linear-gradient(to bottom, #f4f1ea00, #f4f1ea 30%); }
-.ed-approve .ed-btn { width: 100%; min-height: 50px; font-size: 16px; background: #8f8a80; border-color: #8f8a80; }
-.ed-approve .ed-btn.is-ready { background: #0c2b22; border-color: #0c2b22; }
+.ed-approve-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 10px; }
+.ed-approve .ed-btn { width: 100%; min-height: 50px; font-size: 16px; }
+.ed-approve .ed-btn-primary { background: #8f8a80; border-color: #8f8a80; }
+.ed-approve .ed-btn-primary.is-ready { background: #0c2b22; border-color: #0c2b22; }
+.ed-approve .ed-btn-save { background: #fff; border: 2px solid #0c2b22; color: #0c2b22; }
+.ed-saved-note { margin: 8px 0 0; padding: 8px 12px; font-size: 13.5px; background: #f2faf5; border-left: 3px solid #0c7a43; }
+.ed-saved-note[data-kind='error'] { background: #fff8f7; border-left-color: #d93025; color: #b3261e; }
+.ed-saved-note:empty { display: none; }
 .ed-approve-note { margin: 8px 0 0; font-size: 13px; color: #b3261e; text-align: center; }
 .ed-approve-note:empty { display: none; }
 .is-locked .ed-approve, [hidden] { display: none !important; }
@@ -147,3 +153,9 @@ img { max-width: 100%; height: auto; display: block; }
 .ed-dialog form { padding: 24px; }
 .ed-dialog h2 { margin: 0 0 10px; font: 700 24px var(--serif); }
 .ed-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+
+/* preview: social links not filled in (dashed, faded) + a small label */
+.ed-stage .ed-social-missing span { display: grid; place-items: center; width: 2.2cqi; height: 2.2cqi; min-width: 28px; min-height: 28px;
+  border-radius: 50%; border: 1.5px dashed #d93025; color: #d9302599; background: #fff8f7; }
+.ed-stage .ed-social-missing svg { width: 55%; height: 55%; }
+.ed-stage .ed-social-note { flex-basis: 100%; text-align: right; margin: 0 0 4px; font: 600 10px/1.2 var(--sans); letter-spacing: .04em; text-transform: uppercase; color: #b3261e; }

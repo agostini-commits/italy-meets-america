@@ -16,6 +16,8 @@ import '../styles/editor.css';
 import { html, raw, type Raw } from '../lib/html';
 import { PACKAGE_INFO, PACKAGES } from '../schema';
 import { companyCard } from '../views/company';
+import { SOCIAL_ICONS, SOCIAL_LABEL } from '../lib/icons';
+import { SOCIALS } from '../schema';
 import type { Edition } from '../types';
 import { mockApi, remoteApi, type Api, type Loaded, type Role, type State } from './api';
 import { FIELD, SECTIONS, SLOT_LABEL, type Field, type Slot } from './fields';
@@ -105,7 +107,11 @@ function layout(): Raw {
         </form>
         ${data.role === 'client' ? html`
           <div class="ed-approve">
-            <button type="button" class="ed-btn ed-btn-primary" data-approve>Approva la scheda</button>
+            <div class="ed-approve-row">
+              <button type="button" class="ed-btn ed-btn-save" data-save-now>Salva</button>
+              <button type="button" class="ed-btn ed-btn-primary" data-approve>Approva la scheda</button>
+            </div>
+            <p class="ed-saved-note" data-saved-note role="status"></p>
             <p class="ed-approve-note" data-approve-note></p>
           </div>` : ''}
       </section>
@@ -114,7 +120,6 @@ function layout(): Raw {
       <form method="dialog">
         <h2>Approvare la scheda?</h2>
         <p>Dopo l’approvazione la scheda passa alla redazione e alla grafica di Forbes Italia per l’ultima revisione e <b>non potrete più modificarla</b>.</p>
-        <p class="ed-muted">Se serviranno correzioni, sarà Forbes Italia a riaprirla e vi avviseremo via email.</p>
         <div class="ed-dialog-actions">
           <button value="cancel" class="ed-btn">Annulla</button>
           <button value="ok" class="ed-btn ed-btn-primary">Sì, approvo</button>
@@ -260,6 +265,7 @@ function bind() {
   for (const t of $$('[data-tab]')) t.addEventListener('click', () => setTab(t.dataset.tab!));
 
   $('[data-approve]')?.addEventListener('click', () => void approve());
+  $('[data-save-now]')?.addEventListener('click', () => void saveNow());
   for (const b of $$('[data-review-go]')) b.addEventListener('click', () => void review(b.dataset.reviewGo as 'approve' | 'changes'));
 
   new ResizeObserver(fit).observe($('.ed-stage-wrap')!);
@@ -293,6 +299,8 @@ let saving = false;
 function schedule(key: string) {
   if (!editable()) return;
   dirty.add(key);
+  const note = $('[data-saved-note]');
+  if (note) note.textContent = ''; // new changes: the "saved" message no longer holds
   setSave('Modifiche da salvare…', 'pending');
   clearTimeout(timer);
   timer = window.setTimeout(() => void flush(), 1200);
@@ -323,6 +331,31 @@ async function flush(): Promise<boolean> {
     timer = window.setTimeout(() => void flush(), 5000);
   }
   return false;
+}
+
+/**
+ * "Salva" (AGO 16/12): the work is saved anyway while typing, but the client wants to see it saved before
+ * leaving and coming back another day. Sends every field of the form, then says so in words.
+ */
+async function saveNow() {
+  if (!editable()) return;
+  const btn = $<HTMLButtonElement>('[data-save-now]')!;
+  const out = $('[data-saved-note]')!;
+  btn.disabled = true;
+  btn.textContent = 'Salvataggio…';
+  out.textContent = '';
+  while (saving) await new Promise((r) => setTimeout(r, 200)); // an autosave is running: wait for it
+  for (const f of SECTIONS.flatMap((x) => x.fields)) dirty.add(f.key);
+  const ok = await flush();
+  btn.disabled = false;
+  btn.textContent = 'Salva';
+  const missing = new Set(result.problems.map((p) => p.field)).size;
+  out.dataset.kind = ok ? 'ok' : 'error';
+  out.textContent = ok
+    ? `Bozza salvata alle ${new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}. ` +
+      (missing ? `Mancano ancora ${missing} ${missing === 1 ? 'campo' : 'campi'}: potete chiudere e tornare quando volete con lo stesso link, ritroverete tutto.`
+        : 'È tutto completo: quando siete pronti premete «Approva la scheda».')
+    : 'Salvataggio non riuscito: controllate la connessione e premete di nuovo «Salva».';
 }
 
 function setSave(text: string, kind: 'ok' | 'pending' | 'error') {
@@ -550,8 +583,33 @@ function draw() {
       if (keep) { img.replaceWith(keep); old.delete(img.getAttribute('src')); }
     }
     for (const a of stage.querySelectorAll('a')) { a.setAttribute('tabindex', '-1'); a.addEventListener('click', (e) => e.preventDefault()); }
+    showMissingSocials(stage);
   }
   fit();
+}
+
+/**
+ * Preview only (AGO 16/12): the social links not filled in appear as dashed grey circles, so the client
+ * sees that they are missing. On the published card there are only the filled ones.
+ */
+function showMissingSocials(stage: HTMLElement) {
+  const contacts = stage.querySelector('.card-contacts');
+  if (!contacts) return;
+  let list = contacts.querySelector('.card-social');
+  if (!list) {
+    list = document.createElement('ul');
+    list.className = 'card-social';
+    contacts.append(list);
+  }
+  const missing = SOCIALS.filter((k) => !/^https:\/\//.test((values[`social_${k}`] ?? '').trim()));
+  list.insertAdjacentHTML('beforeend', missing.map((k) => html`<li class="ed-social-missing" title="${SOCIAL_LABEL[k]}: non inserito">
+    <span><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">${raw(SOCIAL_ICONS[k])}</svg></span></li>`.value).join(''));
+  if (missing.length) {
+    const tag = document.createElement('li');
+    tag.className = 'ed-social-note';
+    tag.textContent = missing.length === SOCIALS.length ? 'Social non inseriti' : `${missing.length} social non inseriti`;
+    list.prepend(tag);
+  }
 }
 
 function countRequired() {
@@ -564,7 +622,7 @@ function banner(): Raw {
       ${state.status === 'in_review' ? 'È in revisione da parte della redazione e della grafica di Forbes Italia: non è più modificabile. Vi scriveremo se serviranno correzioni.'
         : 'È stata approvata da Forbes Italia e sarà pubblicata nello yearbook.'}</div>`;
   }
-  if (data.role === 'client') return html`<div class="ed-banner">Compilate i campi: l’anteprima della scheda si aggiorna mentre scrivete e il lavoro si salva da solo. Quando è tutto completo, premete <b>Approva la scheda</b>.</div>`;
+  if (data.role === 'client') return html`<div class="ed-banner">Compilate i campi: l’anteprima della scheda si aggiorna mentre scrivete. Potete premere <b>Salva</b> in qualsiasi momento e tornare un altro giorno con lo stesso link: ritroverete tutto (il lavoro si salva comunque anche da solo). Quando è tutto completo, premete <b>Approva la scheda</b>.</div>`;
   if (state.status !== 'in_review') return html`<div class="ed-banner is-done">Stato attuale: <b>${STATUS_LABEL[state.status] ?? state.status}</b>. Non c’è nulla da rivedere.</div>`;
   return html``;
 }
