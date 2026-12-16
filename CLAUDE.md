@@ -36,6 +36,15 @@ Handoff for Claude Code. Full documentation in README.md.
   folder, only if new or changed). Menu "Update the InDesign folder", after each form answer, hourly trigger. InDesign tab: all rows
   when Lists `indesign_include_drafts` = TRUE, `status` column, `_placeholder-photo.jpg` / `_placeholder-logo.png` (in the photo
   folder) when a file is missing, line breaks of intro / what_they_bring as `<br>` (InDesign Data Merge breaks on returns).
+- Card editor (AGO 16/12, replaces the Google Form): `/edit/?k=<token>` (second Vite page `edit/index.html`, `src/editor/`,
+  `src/styles/editor.css`), backend `apps-script/Editor.gs` (Web App of the sheet script, URL in the GitHub variable
+  `EDITOR_API_URL` → `VITE_EDITOR_API`). Card on the left (the real `companyCard`, drawn at 1300 px and scaled), form on the
+  right, interface in Italian; checks = `validateRow` of the import (`src/editor/preview.ts`, tests). Flow: client approves
+  (confirm dialog) → `in_review`, locked, e-mail to journalist and designer (`Lists` journalist_email / designer_email or the
+  row's `_journalist_email` / `_designer_email`), each with a review token → both approve → `approved` + publish dispatch;
+  "changes" → `to_client` + e-mail to the client. Uploads to the photo folder as `<id>-<slot>-<date>.<ext>`. `?mock=1`
+  (`&empty=1`, `?mock=journalist`) = in-browser backend for tests. Setup: docs/EDITOR-SETUP.md. The service worker does not
+  handle `/edit/`; prerender inlines every stylesheet (two pages → shared CSS chunk).
 - There is no HTML preview file (AGO 04/11): the visual reference is the PDF.
 - Mobile card (04/11): `src/views/company.ts` + `src/styles/card.css`; quote without quotation marks, as in the PDF.
 - Desktop (AGO 16/12, replaces option 1 of 04/11): two A4 portrait pages side by side, photo 50% / text 50%, like the

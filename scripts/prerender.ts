@@ -75,10 +75,12 @@ async function main() {
   if (!template.includes('<div id="app"></div>')) throw new Error('index.html: <div id="app"></div> not found');
   // The stylesheet (≈ 8 KB gzip) goes inside the pre-drawn pages: one network round trip less before
   // the first paint on 4G. The SPA shell (index.html) keeps the <link>, cached by the service worker.
-  const cssLink = template.match(/<link rel="stylesheet"[^>]*href="(\/assets\/[^"]+\.css)"[^>]*>/);
-  if (!cssLink) throw new Error('index.html: stylesheet link not found');
-  const css = (await readFile(join(DIST, cssLink[1]), 'utf8')).replace(/<\/style/gi, '<\\/style');
-  const inlineCss = (h: string) => h.replace(cssLink[0], () => `<style>${css}</style>`);
+  // Two pages share the card styles since the editor (16/12): Vite then splits the CSS in more than one
+  // file (shared chunk + page), so every stylesheet of the page is inlined, in order.
+  const cssLinks = [...template.matchAll(/<link rel="stylesheet"[^>]*href="(\/assets\/[^"]+\.css)"[^>]*>/g)];
+  if (!cssLinks.length) throw new Error('index.html: stylesheet link not found');
+  const sheets = await Promise.all(cssLinks.map(async (m) => ({ tag: m[0], css: (await readFile(join(DIST, m[1]), 'utf8')).replace(/<\/style/gi, '<\\/style') })));
+  const inlineCss = (h: string) => sheets.reduce((out, s) => out.replace(s.tag, () => `<style>${s.css}</style>`), h);
   /** Page with its meta tags and, when given, the content already drawn (shown before the app runs). */
   const page = (m: string, body = '', route = '') =>
     body
@@ -137,7 +139,7 @@ async function main() {
     join(DIST, 'sitemap.xml'),
     `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${esc(u)}</loc></url>`).join('\n')}\n</urlset>\n`,
   );
-  await writeFile(join(DIST, 'robots.txt'), PROOF ? 'User-agent: *\nDisallow: /\n' : `User-agent: *\nAllow: /\nSitemap: ${SITE}/sitemap.xml\n`);
+  await writeFile(join(DIST, 'robots.txt'), PROOF ? 'User-agent: *\nDisallow: /\n' : `User-agent: *\nAllow: /\nDisallow: /edit/\nSitemap: ${SITE}/sitemap.xml\n`);
   console.log(`✔ Prerender: ${count} card pages with Open Graph, site ${SITE}`);
 }
 

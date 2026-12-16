@@ -55,6 +55,12 @@ service account (`npm run fetch-sheet`, internal `_` columns dropped), new or ch
 
 Locally, with the same environment variables: `npm run publish` (everything except the deploy).
 
+### Card editor for the companies (`/edit/`)
+
+Every company fills its own card from a personal link: card on the left, form on the right, live preview, missing fields
+in red, "Approva" with confirmation → locked → journalist and designer review → online. Sheet script `apps-script/Editor.gs`
+(Web App), page `edit/index.html` + `src/editor/`. Setup and use: `docs/EDITOR-SETUP.md`. Test without the sheet: `/edit/?mock=1`.
+
 ### Validation (report)
 
 - **errors** (card not published): missing required field, text over the limit, invalid id/slug, duplicate id in
