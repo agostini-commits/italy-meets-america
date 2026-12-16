@@ -1,0 +1,584 @@
+/**
+ * The card editor (AGO 16/12/2026): /edit/?k=<token>.
+ * Client: the card on the left changes while the form on the right is filled; every change is saved in the
+ * sheet; "Approva" (only when nothing is missing) → confirmation → the card is locked and goes to the
+ * journalist and the graphic designer. Journalist / designer (their own link): the same page, read only,
+ * with "Approva" and "Chiedi modifiche". Backend: apps-script/Editor.gs (src/editor/api.ts).
+ */
+import '@fontsource-variable/inter';
+import '@fontsource/playfair-display/400.css';
+import '@fontsource/playfair-display/700.css';
+import '@fontsource/playfair-display/700-italic.css';
+import '../styles/tokens.css';
+import '../styles/card.css';
+import '../styles/editor.css';
+
+import { html, raw, type Raw } from '../lib/html';
+import { PACKAGE_INFO, PACKAGES } from '../schema';
+import { companyCard } from '../views/company';
+import type { Edition } from '../types';
+import { mockApi, remoteApi, type Api, type Loaded, type Role, type State } from './api';
+import { FIELD, SECTIONS, SLOT_LABEL, type Field, type Slot } from './fields';
+import { check, fieldLabel, previewCompany, previewImages, type Check } from './preview';
+
+const params = new URLSearchParams(location.search);
+const mock = params.get('mock');
+const api: Api = mock ? mockApi((['journalist', 'designer'].includes(mock) ? mock : 'client') as Role, params.has('empty')) : remoteApi(params.get('k') ?? '');
+const root = document.getElementById('editor')!;
+
+let data: Loaded;
+let values: Record<string, string> = {};
+let state: State;
+const images: Partial<Record<Slot, { url: string; svg?: boolean; width?: number; height?: number }>> = {};
+let result: Check = { problems: [], notices: [], team: [] };
+
+const ROLE_LABEL: Record<Role, string> = { client: 'Cliente', journalist: 'Giornalista', designer: 'Grafica' };
+const STATUS_LABEL: Record<string, string> = {
+  draft: 'Bozza', to_client: 'Da compilare', in_review: 'In revisione Forbes Italia', approved: 'Approvata', published: 'Pubblicata',
+};
+
+// --- start ----------------------------------------------------------------------------------------
+
+async function start() {
+  if (!mock && !params.get('k')) return fatal('Link non valido', 'Usate il link personale ricevuto via email da Forbes Italia.');
+  const res = await api.load();
+  if (!res.ok) {
+    if (res.error === 'link') return fatal('Link non valido', 'Il link non è corretto o è stato sostituito. Scrivete a Forbes Italia per riceverne uno nuovo.');
+    if (res.error === 'setup') return fatal('Editor non ancora attivo', 'Il collegamento con il foglio dati non è configurato (EDITOR_API_URL).');
+    return fatal('Connessione non riuscita', 'Controllate la connessione e ricaricate la pagina.');
+  }
+  data = res;
+  values = { ...res.fields };
+  state = res.state;
+  document.title = `${values.name || 'La vostra scheda'} – Italy meets America · Editor`;
+  root.innerHTML = layout().value;
+  bind();
+  refresh();
+  for (const slot of slots()) if (values[slot]) void loadImage(slot);
+}
+
+function fatal(title: string, text: string) {
+  root.innerHTML = html`<div class="ed-fatal"><p class="ed-kicker">Forbes Italia · Italy meets America</p><h1>${title}</h1><p>${text}</p></div>`.value;
+}
+
+const slots = (): Slot[] => {
+  const pkg = (PACKAGES as readonly string[]).includes(data.package) ? (data.package as keyof typeof PACKAGE_INFO) : 'corporate';
+  return PACKAGE_INFO[pkg].portfolio ? ['photo', 'logo', 'gallery_1', 'gallery_2'] : ['photo', 'logo'];
+};
+const editable = () => data.role === 'client' && !state.locked;
+
+// --- layout ---------------------------------------------------------------------------------------
+
+function layout(): Raw {
+  const pkgLabel = (PACKAGE_INFO as Record<string, { label: string }>)[data.package]?.label;
+  return html`
+    <header class="ed-bar">
+      <div class="ed-brand"><span class="ed-kicker">Forbes Italia</span><b>Italy meets America</b> <span class="ed-muted">${data.edition} · Editor scheda</span></div>
+      <div class="ed-tabs" role="tablist" aria-label="Vista">
+        <button role="tab" aria-selected="true" data-tab="form">Modulo</button>
+        <button role="tab" aria-selected="false" data-tab="preview">Anteprima</button>
+      </div>
+      <div class="ed-meta">
+        ${pkgLabel ? html`<span class="ed-pill">${pkgLabel}</span>` : ''}
+        <span class="ed-pill ed-status" data-status></span>
+        <span class="ed-save" data-save aria-live="polite"></span>
+      </div>
+    </header>
+    <div class="ed" data-view="form">
+      <section class="ed-preview" aria-label="Anteprima della scheda">
+        <div class="ed-stage-wrap"><div class="ed-stage" data-stage></div></div>
+        <p class="ed-preview-note">Anteprima: la scheda come sarà pubblicata sul sito e stampata (due pagine A4).</p>
+      </section>
+      <section class="ed-form" aria-label="Modulo">
+        <div data-banner></div>
+        ${data.role !== 'client' ? reviewPanel() : ''}
+        <div class="ed-summary" data-summary></div>
+        <form data-form novalidate>
+          ${SECTIONS.map((s) => html`
+            <fieldset class="ed-section" id="sec-${s.id}">
+              <legend>${s.title}</legend>
+              ${s.intro ? html`<p class="ed-section-intro">${s.intro}</p>` : ''}
+              ${s.id === 'contacts' ? mapsField() : ''}
+              ${s.id === 'images' ? slots().map(uploadField) : ''}
+              ${s.fields.map(field)}
+            </fieldset>`)}
+        </form>
+        ${data.role === 'client' ? html`
+          <div class="ed-approve">
+            <button type="button" class="ed-btn ed-btn-primary" data-approve>Approva la scheda</button>
+            <p class="ed-approve-note" data-approve-note></p>
+          </div>` : ''}
+      </section>
+    </div>
+    <dialog class="ed-dialog" data-dialog>
+      <form method="dialog">
+        <h2>Approvare la scheda?</h2>
+        <p>Dopo l’approvazione la scheda passa alla redazione e alla grafica di Forbes Italia per l’ultima revisione e <b>non potrete più modificarla</b>.</p>
+        <p class="ed-muted">Se serviranno correzioni, sarà Forbes Italia a riaprirla e vi avviseremo via email.</p>
+        <div class="ed-dialog-actions">
+          <button value="cancel" class="ed-btn">Annulla</button>
+          <button value="ok" class="ed-btn ed-btn-primary">Sì, approvo</button>
+        </div>
+      </form>
+    </dialog>`;
+}
+
+function field(f: Field): Raw {
+  const id = `f-${f.key}`;
+  const v = values[f.key] ?? '';
+  const common = raw(`id="${id}" name="${f.key}" data-field="${f.key}" aria-describedby="${id}-help ${id}-msg"${f.required ? ' aria-required="true"' : ''}`);
+  let input: Raw;
+  if (f.type === 'textarea') input = html`<textarea ${common} rows="${f.rows ?? 3}" spellcheck="true" lang="${f.english ? 'en' : 'it'}">${v}</textarea>`;
+  else if (f.type === 'select') {
+    const opts = data.lists[f.list!] ?? [];
+    input = html`<select ${common}><option value="">— scegliete —</option>${opts.map((o) => html`<option ${raw(o === v ? 'selected' : '')}>${o}</option>`)}${v && !opts.includes(v) ? html`<option selected>${v}</option>` : ''}</select>`;
+  } else {
+    const type = f.type === 'email' ? 'email' : f.type === 'url' ? 'url' : 'text';
+    const extra = f.type === 'year' ? raw('inputmode="numeric" maxlength="4"') : f.type === 'url' ? raw('placeholder="https://"') : raw('');
+    input = html`<input type="${type}" ${common} value="${v}" ${extra} spellcheck="${f.english ? 'true' : 'false'}" lang="${f.english ? 'en' : 'it'}" />`;
+  }
+  return html`
+    <div class="ed-field" data-wrap="${f.key}">
+      <div class="ed-label-row">
+        <label for="${id}">${f.label}${f.required ? html`<span class="ed-req" aria-hidden="true"> *</span>` : ''}</label>
+        ${f.english ? html`<span class="ed-en">EN</span>` : ''}
+        ${f.key === 'intro' ? html`<button type="button" class="ed-mini" data-bold>Grassetto</button>` : ''}
+      </div>
+      ${f.help ? html`<p class="ed-help" id="${id}-help">${f.help}</p>` : html`<span id="${id}-help" hidden></span>`}
+      ${input}
+      <div class="ed-foot"><span class="ed-msg" id="${id}-msg" data-msg="${f.key}"></span>${f.max ? html`<span class="ed-count" data-count="${f.key}"></span>` : ''}</div>
+    </div>`;
+}
+
+function mapsField(): Raw {
+  return html`
+    <div class="ed-field ed-maps" data-maps>
+      <label for="f-maps">Sede su Google Maps (link)</label>
+      <p class="ed-help">Cercate l’azienda su Google Maps → Condividi → Copia link, poi incollatelo qui.</p>
+      <div class="ed-inline"><input type="url" id="f-maps" placeholder="https://maps.app.goo.gl/…" /><button type="button" class="ed-btn" data-maps-go>Compila</button></div>
+      <div class="ed-foot"><span class="ed-msg" data-maps-msg></span></div>
+    </div>`;
+}
+
+function uploadField(slot: Slot): Raw {
+  return html`
+    <div class="ed-field ed-upload" data-wrap="${slot}" data-drop="${slot}">
+      <div class="ed-label-row"><span class="ed-label">${SLOT_LABEL[slot]}${slot === 'photo' || slot === 'logo' ? html`<span class="ed-req" aria-hidden="true"> *</span>` : ''}</span></div>
+      <div class="ed-upload-box">
+        <div class="ed-thumb ${slot === 'logo' ? 'is-logo' : ''}" data-thumb="${slot}"></div>
+        <div class="ed-upload-info">
+          <p class="ed-file" data-file="${slot}"></p>
+          <label class="ed-btn ed-file-btn">
+            <input type="file" accept="${slot === 'logo' ? 'image/svg+xml,image/png,image/jpeg,image/webp' : 'image/jpeg,image/png,image/webp'}" data-upload="${slot}" />
+            <span data-upload-label="${slot}">Carica</span>
+          </label>
+          <p class="ed-help">${slot === 'logo' ? 'SVG o PNG trasparente.' : slot === 'photo' ? 'JPG o PNG, verticale, almeno 2600 × 3600 px. Trascinatela qui o premete Carica.' : 'Una foto per pagina, verticale.'}</p>
+        </div>
+      </div>
+      <div class="ed-foot"><span class="ed-msg" data-msg="${slot}"></span></div>
+    </div>`;
+}
+
+function reviewPanel(): Raw {
+  return html`
+    <div class="ed-review" data-review>
+      <h2>Revisione · ${ROLE_LABEL[data.role]}</h2>
+      <p>Il cliente ha approvato la scheda. Controllate testi e impaginazione nell’anteprima: quando giornalista e grafica approvano entrambi, la scheda va online da sola.</p>
+      <ul class="ed-approvals" data-approvals></ul>
+      <label for="f-note" class="ed-label">Note per il cliente (se chiedete modifiche)</label>
+      <textarea id="f-note" rows="3" data-note placeholder="Es. Accorciare la presentazione, la foto è troppo scura…"></textarea>
+      <div class="ed-review-actions">
+        <button type="button" class="ed-btn" data-review-go="changes">Chiedi modifiche al cliente</button>
+        <button type="button" class="ed-btn ed-btn-primary" data-review-go="approve">Approva</button>
+      </div>
+      <p class="ed-msg" data-review-msg></p>
+    </div>`;
+}
+
+// --- behaviour ------------------------------------------------------------------------------------
+
+const $ = <T extends Element = HTMLElement>(sel: string) => root.querySelector<T>(sel);
+const $$ = <T extends Element = HTMLElement>(sel: string) => [...root.querySelectorAll<T>(sel)];
+
+function bind() {
+  const form = $('[data-form]')!;
+  form.addEventListener('input', (e) => {
+    const el = e.target as HTMLInputElement;
+    const key = el.dataset.field;
+    if (!key) return;
+    values[key] = el.value;
+    schedule(key);
+    refresh();
+  });
+  form.addEventListener('change', (e) => {
+    const el = e.target as HTMLInputElement;
+    if (el.dataset.field && /url/.test(el.type) && el.value && !/^https?:\/\//i.test(el.value)) {
+      el.value = 'https://' + el.value.replace(/^\/+/, '');
+      values[el.dataset.field] = el.value;
+      schedule(el.dataset.field);
+      refresh();
+    }
+    const up = el.dataset.upload as Slot | undefined;
+    if (up && el.files?.[0]) void upload(up, el.files[0]);
+  });
+  form.addEventListener('submit', (e) => e.preventDefault());
+
+  $('[data-bold]')?.addEventListener('click', () => {
+    const ta = $<HTMLTextAreaElement>('#f-intro')!;
+    const { selectionStart: a, selectionEnd: b } = ta;
+    if (a === b) return note('Selezionate nella presentazione la frase da mettere in grassetto, poi premete «Grassetto».');
+    const plain = (s: string) => s.replaceAll('**', '');
+    const before = plain(ta.value.slice(0, a));
+    const sel = plain(ta.value.slice(a, b)).trim();
+    const after = plain(ta.value.slice(b));
+    ta.value = `${before}**${sel}**${after}`;
+    values.intro = ta.value;
+    schedule('intro');
+    refresh();
+  });
+
+  $('[data-maps-go]')?.addEventListener('click', () => void maps());
+
+  for (const z of $$('[data-drop]')) {
+    z.addEventListener('dragover', (e) => { if (editable()) { e.preventDefault(); z.classList.add('is-drag'); } });
+    z.addEventListener('dragleave', () => z.classList.remove('is-drag'));
+    z.addEventListener('drop', (e) => {
+      e.preventDefault();
+      z.classList.remove('is-drag');
+      const f = (e as DragEvent).dataTransfer?.files?.[0];
+      if (f && editable()) void upload(z.dataset.drop as Slot, f);
+    });
+  }
+
+  $('[data-summary]')!.addEventListener('click', (e) => {
+    const a = (e.target as Element).closest<HTMLAnchorElement>('a[data-go]');
+    if (!a) return;
+    e.preventDefault();
+    goTo(a.dataset.go!);
+  });
+
+  for (const t of $$('[data-tab]')) t.addEventListener('click', () => setTab(t.dataset.tab!));
+
+  $('[data-approve]')?.addEventListener('click', () => void approve());
+  for (const b of $$('[data-review-go]')) b.addEventListener('click', () => void review(b.dataset.reviewGo as 'approve' | 'changes'));
+
+  new ResizeObserver(fit).observe($('.ed-stage-wrap')!);
+  window.addEventListener('beforeunload', (e) => { if (dirty.size || saving) e.preventDefault(); });
+}
+
+function setTab(tab: string) {
+  $('.ed')!.dataset.view = tab;
+  for (const t of $$('[data-tab]')) t.setAttribute('aria-selected', String(t.dataset.tab === tab));
+  fit();
+}
+
+function goTo(key: string) {
+  setTab('form');
+  const el = root.querySelector<HTMLElement>(`[data-field="${key}"]`) ?? root.querySelector<HTMLElement>(`[data-wrap="${key}"]`);
+  el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (el && 'focus' in el) setTimeout(() => el.focus({ preventScroll: true }), 300);
+}
+
+function note(text: string) {
+  const el = $('[data-approve-note]');
+  if (el) el.textContent = text;
+}
+
+// --- saving ---------------------------------------------------------------------------------------
+
+const dirty = new Set<string>();
+let timer = 0;
+let saving = false;
+
+function schedule(key: string) {
+  if (!editable()) return;
+  dirty.add(key);
+  setSave('Modifiche da salvare…', 'pending');
+  clearTimeout(timer);
+  timer = window.setTimeout(() => void flush(), 1200);
+}
+
+async function flush(): Promise<boolean> {
+  clearTimeout(timer);
+  if (!dirty.size) return true;
+  if (saving) { timer = window.setTimeout(() => void flush(), 500); return false; }
+  saving = true;
+  const keys = [...dirty];
+  dirty.clear();
+  const fields = Object.fromEntries(keys.map((k) => [k, values[k] ?? '']));
+  setSave('Salvataggio…', 'pending');
+  const res = await api.save(fields);
+  saving = false;
+  if (res.ok) {
+    setSave(`Salvato alle ${res.saved_at.slice(-5)}`, 'ok');
+    return true;
+  }
+  keys.forEach((k) => dirty.add(k));
+  if (res.error === 'locked') {
+    if (res.state) state = res.state;
+    refresh();
+    setSave('Scheda bloccata: modifiche non salvate', 'error');
+  } else {
+    setSave('Non salvato: controllate la connessione. Riprovo…', 'error');
+    timer = window.setTimeout(() => void flush(), 5000);
+  }
+  return false;
+}
+
+function setSave(text: string, kind: 'ok' | 'pending' | 'error') {
+  const el = $('[data-save]')!;
+  el.textContent = text;
+  el.dataset.kind = kind;
+}
+
+// --- images ---------------------------------------------------------------------------------------
+
+const MAX_MB = 30;
+
+async function upload(slot: Slot, file: File) {
+  const msg = $(`[data-msg="${slot}"]`)!;
+  const ok = slot === 'logo' ? /^image\/(svg\+xml|png|jpeg|webp)$/ : /^image\/(png|jpeg|webp)$/;
+  if (!ok.test(file.type)) { msg.textContent = slot === 'logo' ? 'Formato non accettato: SVG, PNG o JPG.' : 'Formato non accettato: JPG, PNG o WebP.'; return; }
+  if (file.size > MAX_MB * 1024 * 1024) { msg.textContent = `File troppo grande (massimo ${MAX_MB} MB).`; return; }
+  const url = URL.createObjectURL(file);
+  const dims = file.type === 'image/svg+xml' ? { width: 0, height: 0 } : await size(url);
+  images[slot] = { url, svg: file.type === 'image/svg+xml', ...dims };
+  values[slot] = values[slot] || file.name; // shown as present while it uploads
+  const label = $(`[data-upload-label="${slot}"]`)!;
+  label.textContent = 'Caricamento…';
+  $(`[data-wrap="${slot}"]`)!.classList.add('is-busy');
+  refresh();
+  const res = await api.upload(slot, file);
+  $(`[data-wrap="${slot}"]`)!.classList.remove('is-busy');
+  label.textContent = 'Sostituisci';
+  if (res.ok) {
+    values[slot] = res.file;
+    setSave('Immagine salvata', 'ok');
+  } else {
+    msg.textContent = res.error === 'locked' ? 'Scheda bloccata.' : res.error === 'size' ? 'File troppo grande.' : 'Caricamento non riuscito: riprovate.';
+    if (!res.ok && res.error !== 'locked') values[slot] = '';
+  }
+  refresh();
+}
+
+function size(url: string): Promise<{ width: number; height: number }> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
+    img.onerror = () => resolve({ width: 0, height: 0 });
+    img.src = url;
+  });
+}
+
+async function loadImage(slot: Slot) {
+  const res = await api.image(slot);
+  if (!res.ok || !res.url) {
+    if (res.ok && !res.url) $(`[data-file="${slot}"]`)!.textContent = `${values[slot]} (anteprima non disponibile)`;
+    return;
+  }
+  if (images[slot]) return; // a new upload arrived meanwhile
+  const svg = res.url.startsWith('data:image/svg');
+  const dims = res.width ? { width: res.width, height: res.height ?? 0 } : svg ? { width: 0, height: 0 } : await size(res.url);
+  images[slot] = { url: res.url, svg, ...dims };
+  refresh();
+}
+
+// --- Google Maps ----------------------------------------------------------------------------------
+
+async function maps() {
+  const input = $<HTMLInputElement>('#f-maps')!;
+  const msg = $('[data-maps-msg]')!;
+  if (!input.value.trim()) { msg.textContent = 'Incollate prima il link di Google Maps.'; return; }
+  msg.textContent = 'Leggo l’indirizzo da Google Maps…';
+  const res = await api.place(input.value.trim());
+  if (!res.ok) { msg.textContent = 'Link non riconosciuto: compilate i campi a mano.'; return; }
+  for (const [k, v] of Object.entries(res.fields)) {
+    if (!FIELD[k] || !v) continue;
+    values[k] = v;
+    const el = root.querySelector<HTMLInputElement>(`[data-field="${k}"]`);
+    if (el) el.value = v;
+    schedule(k);
+  }
+  msg.textContent = res.note ? `Fatto. ${res.note}` : 'Fatto: controllate i campi qui sotto.';
+  refresh();
+}
+
+// --- approve / review -----------------------------------------------------------------------------
+
+async function approve() {
+  if (!editable()) return;
+  if (result.problems.length) {
+    note(`Mancano ancora ${result.problems.length} ${result.problems.length === 1 ? 'campo' : 'campi'}: li trovate evidenziati in rosso.`);
+    goTo(result.problems[0].field);
+    return;
+  }
+  const dlg = $<HTMLDialogElement>('[data-dialog]')!;
+  dlg.returnValue = '';
+  dlg.showModal();
+  const answer = await new Promise<string>((r) => dlg.addEventListener('close', () => r(dlg.returnValue), { once: true }));
+  if (answer !== 'ok') return;
+  const btn = $<HTMLButtonElement>('[data-approve]')!;
+  btn.disabled = true;
+  btn.textContent = 'Invio…';
+  await flush();
+  const res = await api.approve(values);
+  if (res.ok) {
+    state = res.state;
+    setSave('Scheda approvata', 'ok');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } else if (res.error === 'incomplete') {
+    note('Il foglio dati segnala campi ancora incompleti: ' + (res.problems ?? []).map((p) => fieldLabel(p.split(':')[0])).join(', '));
+  } else note('Approvazione non riuscita: controllate la connessione e riprovate.');
+  btn.textContent = 'Approva la scheda';
+  refresh();
+}
+
+async function review(decision: 'approve' | 'changes') {
+  const msg = $('[data-review-msg]')!;
+  const noteText = $<HTMLTextAreaElement>('[data-note]')!.value.trim();
+  if (decision === 'changes' && !noteText) { msg.textContent = 'Scrivete nelle note cosa deve correggere il cliente.'; return; }
+  for (const b of $$<HTMLButtonElement>('[data-review-go]')) b.disabled = true;
+  msg.textContent = 'Invio…';
+  const res = await api.review(decision, noteText);
+  if (res.ok) {
+    state = res.state;
+    msg.textContent = decision === 'changes' ? 'Scheda riaperta: il cliente ha ricevuto le vostre note via email.'
+      : res.published ? 'Approvata da entrambi: la pubblicazione è partita, la scheda sarà online tra pochi minuti.'
+      : 'Approvazione registrata. Manca l’altra revisione.';
+  } else {
+    msg.textContent = res.error === 'not_in_review' ? 'La scheda non è più in revisione (già approvata o riaperta).' : 'Operazione non riuscita: riprovate.';
+    if (res.state) state = res.state;
+  }
+  refresh();
+}
+
+// --- refresh: card, messages, summary -------------------------------------------------------------
+
+let frame = 0;
+let lastCard = '';
+function refresh() {
+  cancelAnimationFrame(frame);
+  frame = requestAnimationFrame(draw);
+}
+
+function draw() {
+  const dims = Object.fromEntries(Object.entries(images).map(([k, v]) => [k, { width: v!.width ?? 0, height: v!.height ?? 0 }]));
+  result = check(values, { edition: data.edition, package: data.package, lists: data.lists, dims });
+  const byField = new Map<string, string[]>();
+  for (const p of result.problems) byField.set(p.field, [...(byField.get(p.field) ?? []), p.message]);
+  const notices = new Map<string, string[]>();
+  for (const p of result.notices) notices.set(p.field, [...(notices.get(p.field) ?? []), p.message]);
+
+  // fields
+  for (const w of $$('[data-wrap]')) {
+    const key = w.dataset.wrap!;
+    const errs = byField.get(key) ?? [];
+    const warns = notices.get(key) ?? [];
+    w.classList.toggle('is-error', errs.length > 0);
+    w.classList.toggle('is-warn', !errs.length && warns.length > 0);
+    const msg = w.querySelector<HTMLElement>(`[data-msg="${key}"]`);
+    if (msg && !w.classList.contains('is-busy')) msg.textContent = [...errs, ...warns].join(' · ');
+    const input = w.querySelector<HTMLElement>(`[data-field="${key}"]`);
+    input?.setAttribute('aria-invalid', String(errs.length > 0));
+  }
+  for (const c of $$('[data-count]')) {
+    const f = FIELD[c.dataset.count!];
+    const n = (values[f.key] ?? '').replaceAll('**', '').length;
+    c.textContent = `${n}/${f.max}`;
+    c.classList.toggle('is-over', n > (f.max ?? Infinity));
+  }
+  for (const slot of slots()) {
+    const img = images[slot];
+    const thumb = $(`[data-thumb="${slot}"]`)!;
+    thumb.innerHTML = img?.url ? html`<img src="${img.url}" alt="" />`.value : '';
+    $(`[data-file="${slot}"]`)!.textContent = values[slot]
+      ? `${values[slot]}${img?.width ? ` · ${img.width} × ${img.height} px` : ''}`
+      : 'Nessun file';
+    if (!$(`[data-wrap="${slot}"]`)!.classList.contains('is-busy')) $(`[data-upload-label="${slot}"]`)!.textContent = values[slot] ? 'Sostituisci' : 'Carica';
+  }
+
+  // locked / read only
+  const can = editable();
+  for (const el of $$<HTMLInputElement>('[data-form] input, [data-form] select, [data-form] textarea, [data-form] button, [data-maps] button')) el.disabled = !can;
+  root.classList.toggle('is-locked', !can);
+  const st = $('[data-status]')!;
+  st.textContent = STATUS_LABEL[state.status] ?? state.status;
+  st.dataset.status = state.status;
+  $('[data-banner]')!.innerHTML = banner().value;
+
+  // summary + approve
+  const total = countRequired();
+  const missing = new Set(result.problems.map((p) => p.field)).size;
+  const done = Math.max(0, total - missing);
+  $('[data-summary]')!.innerHTML = (data.role === 'client' && can
+    ? html`
+      <div class="ed-progress"><div><b>${done}</b> di ${total} campi completi</div><div class="ed-progress-bar"><span style="${raw(`width:${Math.round((done / total) * 100)}%`)}"></span></div></div>
+      ${missing
+        ? html`<details class="ed-missing" ${raw(missing <= 8 ? 'open' : '')}><summary>${missing === 1 ? 'Manca 1 campo' : `Mancano ${missing} campi`}</summary>
+            <ul>${result.problems.map((p) => html`<li><a href="#" data-go="${p.field}">${fieldLabel(p.field)}</a>: ${p.message}</li>`)}</ul></details>`
+        : html`<p class="ed-complete">Tutto completo: controllate l’anteprima e premete «Approva la scheda».</p>`}
+      ${result.team.length ? html`<p class="ed-team">${result.team.map((p) => p.message).join(' · ')}</p>` : ''}`
+    : html``).value;
+  const btn = $<HTMLButtonElement>('[data-approve]');
+  if (btn) {
+    btn.hidden = !can;
+    btn.classList.toggle('is-ready', can && !missing);
+    btn.setAttribute('aria-disabled', String(!!missing));
+  }
+  const approvals = $('[data-approvals]');
+  if (approvals) {
+    approvals.innerHTML = html`
+      <li>Cliente: ${state.client_approved_on ? `approvata il ${state.client_approved_on}` : 'non ancora approvata'}</li>
+      <li>Giornalista: ${state.journalist_approved_on ? `approvata il ${state.journalist_approved_on}` : 'in attesa'}</li>
+      <li>Grafica: ${state.designer_approved_on ? `approvata il ${state.designer_approved_on}` : 'in attesa'}</li>`.value;
+    const mine = data.role === 'journalist' ? state.journalist_approved_on : state.designer_approved_on;
+    for (const b of $$<HTMLButtonElement>('[data-review-go]')) b.disabled = state.status !== 'in_review' || (b.dataset.reviewGo === 'approve' && !!mine);
+  }
+
+  // the card
+  const company = previewCompany(values, { id: data.id, edition: data.edition, package: data.package });
+  const edition = { edition: data.edition } as Edition;
+  const cardHtml = companyCard(company, { edition, companies: [company], images: previewImages(images) }, true).value;
+  if (cardHtml !== lastCard) {
+    lastCard = cardHtml;
+    const stage = $('[data-stage]')!;
+    // the photos already on screen are kept (same src): no flicker and no new decoding at every key
+    const old = new Map([...stage.querySelectorAll('img')].map((i) => [i.getAttribute('src'), i]));
+    stage.innerHTML = cardHtml;
+    for (const img of stage.querySelectorAll('img')) {
+      const keep = old.get(img.getAttribute('src'));
+      if (keep) { img.replaceWith(keep); old.delete(img.getAttribute('src')); }
+    }
+    for (const a of stage.querySelectorAll('a')) { a.setAttribute('tabindex', '-1'); a.addEventListener('click', (e) => e.preventDefault()); }
+  }
+  fit();
+}
+
+function countRequired() {
+  return SECTIONS.flatMap((s) => s.fields).filter((f) => f.required).length + 2; // + photo, logo
+}
+
+function banner(): Raw {
+  if (data.role === 'client' && state.locked) {
+    return html`<div class="ed-banner is-done"><b>Scheda approvata${state.client_approved_on ? ` il ${state.client_approved_on}` : ''}.</b>
+      ${state.status === 'in_review' ? 'È in revisione da parte della redazione e della grafica di Forbes Italia: non è più modificabile. Vi scriveremo se serviranno correzioni.'
+        : 'È stata approvata da Forbes Italia e sarà pubblicata nello yearbook.'}</div>`;
+  }
+  if (data.role === 'client') return html`<div class="ed-banner">Compilate i campi: l’anteprima della scheda si aggiorna mentre scrivete e il lavoro si salva da solo. Quando è tutto completo, premete <b>Approva la scheda</b>.</div>`;
+  if (state.status !== 'in_review') return html`<div class="ed-banner is-done">Stato attuale: <b>${STATUS_LABEL[state.status] ?? state.status}</b>. Non c’è nulla da rivedere.</div>`;
+  return html``;
+}
+
+/** The card is drawn at 1300 px (desktop spread) and scaled to the column, so it looks like the site. */
+function fit() {
+  const wrap = $('.ed-stage-wrap');
+  const stage = $('[data-stage]');
+  if (!wrap || !stage) return;
+  const desktop = window.matchMedia('(min-width: 900px)').matches;
+  if (!desktop) { stage.style.transform = ''; wrap.style.height = ''; return; }
+  const s = Math.min(1, wrap.clientWidth / 1300);
+  stage.style.transform = `scale(${s})`;
+  wrap.style.height = `${stage.offsetHeight * s}px`;
+}
+
+void start();

@@ -1,8 +1,14 @@
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
-  build: { target: 'es2022', sourcemap: true },
+  build: {
+    target: 'es2022',
+    sourcemap: true,
+    // two pages: the yearbook (index.html) and the card editor for the companies (edit/index.html, src/editor/)
+    rollupOptions: { input: { main: resolve(__dirname, 'index.html'), edit: resolve(__dirname, 'edit/index.html') } },
+  },
   plugins: [
     VitePWA({
       registerType: 'autoUpdate',
@@ -31,9 +37,9 @@ export default defineConfig({
         // + the card data (a few KB): at the first visit the data is fetched before the service worker
         // is active, so without this the yearbook would be empty offline.
         globPatterns: ['**/*.{js,css,html,svg,woff2}', 'icons/*.png', 'data/**/*.json', 'img/*/manifest.json'],
-        globIgnores: ['**/img/**/*.{webp,jpg,jpeg,png,svg}', '**/company/**', '**/*cyrillic*', '**/*greek*', '**/*vietnamese*'],
+        globIgnores: ['**/img/**/*.{webp,jpg,jpeg,png,svg}', '**/company/**', 'edit/**', 'assets/edit-*', '**/*cyrillic*', '**/*greek*', '**/*vietnamese*'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/img\//, /^\/data\//, /^\/sitemap\.xml$/, /^\/robots\.txt$/],
+        navigateFallbackDenylist: [/^\/edit(\/|$)/, /^\/img\//, /^\/data\//, /^\/sitemap\.xml$/, /^\/robots\.txt$/],
         runtimeCaching: [
           {
             // Card data: shown from cache at once, refreshed in the background.

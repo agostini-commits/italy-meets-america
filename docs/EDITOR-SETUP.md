@@ -1,0 +1,71 @@
+# Editor delle schede: configurazione (una volta sola)
+
+Ogni azienda riceve un link personale a `https://italy-meets-america.netlify.app/edit/?k=…`:
+a sinistra la scheda come sarà pubblicata (due A4), a destra i campi. La scheda cambia mentre il cliente scrive,
+i campi vuoti o troppo lunghi sono in rosso, il lavoro si salva da solo nella riga dell'azienda del foglio.
+Sostituisce il Google Form (decisione AGO 16/12/2026).
+
+```
+draft / to_client ── il cliente preme «Approva» (conferma) ──▶ in_review  (il cliente non può più modificare)
+       ▲                                                          │ email a giornalista e grafica, ognuno col suo link
+       └──────── uno dei due chiede modifiche (con una nota) ◀────┤ (il cliente riceve la nota e il link)
+                                                                  ▼ approvano entrambi
+                                                               approved ──▶ "Publish to site" parte da solo
+```
+
+Il cuore è `apps-script/Editor.gs`, una Web App dello script del foglio: il sito la chiama con il token del link.
+Senza token non si legge nulla; il cliente scrive solo le colonne della scheda (`IMA_ED.CLIENT_FIELDS`) e solo
+finché la scheda è in `draft` o `to_client`. Le foto caricate vanno nella cartella foto di Drive
+(`<id>-photo-<data>.jpg`), senza condivisione pubblica.
+
+## 1 · Lo script del foglio
+
+1. Foglio dati → **Estensioni → Apps Script**.
+2. Aggiungete il file **Editor.gs** (copiate `apps-script/Editor.gs`) e sostituite **Publish.gs** e
+   **appsscript.json** con le versioni del repository (nuove voci di menu, permesso di inviare email, impostazioni Web App).
+   Per vedere appsscript.json: Impostazioni progetto → "Mostra il file manifest appsscript.json".
+3. Salvate e ricaricate il foglio: il menu **Italy meets America** ora ha
+   *New company (editor link)*, *Send the editor link to the client (selected row)*, *Create the missing editor links*.
+
+## 2 · Chi rivede le schede
+
+Scheda **Lists**, colonne E (nome) e F (valore), aggiungete due righe:
+
+| E | F |
+|---|---|
+| `journalist_email` | email del giornalista che rivede le schede |
+| `designer_email` | email della grafica |
+
+Una scheda può avere revisori diversi: colonne `_journalist_email` / `_designer_email` della riga
+(lo script le aggiunge in fondo a Companies al primo uso, insieme a `_edit_token`, `_editor_link`, ecc.).
+
+## 3 · Pubblicare la Web App
+
+1. Apps Script → **Esegui il deployment → Nuovo deployment** → tipo **App web**.
+2. *Esegui come*: **Me** (agostini@bfcmedia.com) · *Chi ha accesso*: **Chiunque**.
+3. Autorizzate i permessi richiesti (foglio, Drive, email, servizi esterni).
+4. Copiate l'**URL dell'app web** (finisce con `/exec`).
+
+Quando cambiate Editor.gs: **Gestisci deployment → modifica → Versione: nuova versione**, così l'URL resta lo stesso.
+
+## 4 · Collegare il sito
+
+GitHub → repository → **Settings → Secrets and variables → Actions → Variables → New repository variable**:
+nome `EDITOR_API_URL`, valore l'URL `/exec`. Poi **Publish to site** (o un merge su `main`): da quel momento
+la pagina `/edit/` parla con il foglio.
+
+## Uso
+
+- **Nuova azienda**: menu *New company (editor link)* → nome e email del referente → riga in `draft` con il link.
+  Impostate il **pacchetto** nella riga, poi selezionate la riga e usate *Send the editor link to the client*:
+  parte l'email col link e la scheda passa in `to_client`.
+- **Aziende già nel foglio**: *Create the missing editor links* scrive un link in `_editor_link` per ogni riga
+  che non lo ha (i link esistenti non cambiano). Per inviarlo: *Send the editor link…* sulla riga.
+- **Revisione**: giornalista e grafica ricevono un'email col loro link (stessa pagina, in sola lettura, con
+  *Approva* / *Chiedi modifiche al cliente*). Approvata da entrambi → `approved` → pubblicazione automatica.
+- **Riaprire una scheda a mano**: rimettete `status` = `to_client` nella riga.
+- **Storico**: ogni passaggio è scritto in cima a `_internal_notes`, con data e ora.
+- **Prova senza foglio**: `https://italy-meets-america.netlify.app/edit/?mock=1` (cliente, dati Bellavista),
+  `?mock=1&empty=1` (scheda vuota), `?mock=journalist` (revisione). Niente viene salvato.
+
+Il vecchio Google Form resta nel file `Form.gs` (le funzioni Google Maps servono all'editor), ma non è più nel menu.

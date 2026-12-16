@@ -33,6 +33,8 @@ jobs:
       SHEET_ID: ${{ vars.SHEET_ID || '15YCZ1CYHhVl9hOGppfjQOQt8_ToyUsPOeoBenA6RxKg' }}
       DRIVE_FOLDER_ID: ${{ vars.DRIVE_FOLDER_ID || '1GhsGf2eXrM9wU8BdjxjBFD4Y07rtdw-k' }}
       SITE_URL: ${{ vars.SITE_URL || 'https://italy-meets-america.netlify.app' }}
+      # Web App of the sheet script for the card editor (/edit/, apps-script/Editor.gs): docs/EDITOR-SETUP.md
+      VITE_EDITOR_API: ${{ vars.EDITOR_API_URL }}
       GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
       REQUESTED_BY: ${{ inputs.requested_by || github.actor }}
       CI: 'true'

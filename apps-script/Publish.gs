@@ -28,9 +28,9 @@ function onOpen() {
     .addSeparator()
     .addItem('Update the InDesign folder', 'imaInDesignExport')
     .addSeparator()
-    .addItem('Create the company form', 'imaCreateForm')
-    .addItem('Rebuild the company form', 'imaRebuildForm')
-    .addItem('Short link and slide', 'imaShortLinkToSlide')
+    .addItem('New company (editor link)', 'imaEditorNewCompany')
+    .addItem('Send the editor link to the client (selected row)', 'imaEditorSendLink')
+    .addItem('Create the missing editor links', 'imaEditorLinks')
     .addToUi();
 }
 
