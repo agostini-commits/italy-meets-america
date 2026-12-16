@@ -9,7 +9,7 @@ const full: Record<string, string> = {
   what_to_discover: 'Cuvées', since: '1977', signature_1: 'Alma', what_they_bring: 'The pinnacle', company_legal_name: 'Bellavista S.R.L',
   address_street: 'Via Bellavista, 5', address_city: '25030 Erbusco (BS)', country: 'Italy', email_1: 'info@bellavista.it',
   website: 'https://bellavista.it', logo: 'b-logo.svg', photo: 'b-photo.jpg', photo_alt: 'Three bottles',
-  _client_contact_name: 'Mario Rossi', _client_contact_email: 'mario@bellavista.it',
+  _client_contact_name: 'Mario Rossi', _client_contact_email: 'mario@bellavista.it', _commerciale: 'Laura Verdi',
 };
 const ctx = { edition: 2026, package: 'corporate', lists, dims: {} };
 

@@ -24,7 +24,7 @@ export interface Loaded {
   package: string;
   fields: Record<string, string>;
   state: State;
-  lists: { sectors: string[]; regions: string[] };
+  lists: { sectors: string[]; regions: string[]; sales?: string[] };
 }
 
 export interface Fail {
@@ -38,7 +38,7 @@ export interface Fail {
 export interface Started {
   ok: true;
   edition: number;
-  lists: { sectors: string[]; regions: string[] };
+  lists: { sectors: string[]; regions: string[]; sales?: string[] };
 }
 
 export interface Api {
@@ -114,11 +114,11 @@ export function mockApi(role: Role, empty: boolean): Api {
   const state: State = { status: role === 'client' ? 'to_client' : 'in_review', locked: role !== 'client', client_approved_on: role === 'client' ? '' : '16/12/2026 12:40', journalist_approved_on: '', designer_approved_on: '' };
   const wait = <T>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), 250));
   return {
-    start: () => wait({ ok: true, edition: 2026, lists: { sectors: ['Food & Beverage', 'Wine & Spirits', 'Fashion & Luxury', 'Hospitality & Travel'], regions: ['Campania', 'Lazio', 'Lombardy', 'Piedmont'] } }),
+    start: () => wait({ ok: true, edition: 2026, lists: { sectors: ['Food & Beverage', 'Wine & Spirits', 'Fashion & Luxury', 'Hospitality & Travel'], regions: ['Campania', 'Lazio', 'Lombardy', 'Piedmont'], sales: ['Mario Bianchi', 'Laura Verdi'] } }),
     create: (_i, f) => { Object.assign(fields, f); return wait({ ok: true, k: 'mock' + 'x'.repeat(30), id: 'new-company', link: `${location.origin}/edit/?mock=1` }); },
     load: () => wait({ ok: true, role, id: 'bellavista', edition: 2026, package: 'corporate', fields: { ...fields }, state: { ...state },
       lists: { sectors: ['Food & Beverage', 'Wine & Spirits', 'Fashion & Luxury', 'Hospitality & Travel', 'Nautical & Yachting', 'Technology & Innovation'],
-        regions: ['Campania', 'Lazio', 'Lombardy', 'Piedmont', 'Sardinia', 'Tuscany', 'Veneto'] } }),
+        regions: ['Campania', 'Lazio', 'Lombardy', 'Piedmont', 'Sardinia', 'Tuscany', 'Veneto'], sales: ['Mario Bianchi', 'Laura Verdi'] } }),
     save: (f) => { Object.assign(fields, f); return wait({ ok: true, saved_at: new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) }); },
     upload: (slot, file) => { fields[slot] = `bellavista-${slot}-${file.name}`; return wait({ ok: true, file: fields[slot] }); },
     image: (slot) => wait({ ok: true, file: fields[slot] ?? '', url: fields[slot] === 'bellavista-photo.jpg' ? '/img/2026/bellavista/bellavista-photo-907.webp' : '' }),

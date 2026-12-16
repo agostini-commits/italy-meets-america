@@ -66,6 +66,13 @@ Massimo 40 nuove schede l'ora. `editor_notify_email` (facoltativo) riceve un avv
 di impostare il pacchetto. Per disattivare il link: cambiate o svuotate `editor_invite_code`.
 Prova: `/edit/?mock=new`.
 
+## Commerciale in copia (AGO 16/12)
+
+Scheda **Lists**, colonne **H** `commerciale` (nome e cognome) e **I** `commerciale_email`: i commerciali Forbes Italia
+(dal CRM). Nel modulo il cliente sceglie il suo commerciale (sezione Referente, obbligatorio); lo script scrive l'email in
+`_commerciale_email` della riga e la mette **in copia** di tutte le email al cliente (link personale, link generico,
+richiesta di modifiche). Le revisioni vanno sempre a ravenna@bfcmedia.com (giornalista) e grafica@bfcmedia.com (grafica).
+
 ## Uso
 
 - **Nuova azienda**: menu *New company (editor link)* → nome e email del referente → riga in `draft` con il link.

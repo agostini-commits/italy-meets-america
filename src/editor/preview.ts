@@ -42,7 +42,7 @@ export function italian(i: Issue): string {
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i;
 
-export function check(values: Record<string, string>, ctx: { edition: number; package: string; lists: { sectors: string[]; regions: string[] }; dims: Partial<Record<Slot, { width: number; height: number }>> }): Check {
+export function check(values: Record<string, string>, ctx: { edition: number; package: string; lists: { sectors: string[]; regions: string[]; sales?: string[] }; dims: Partial<Record<Slot, { width: number; height: number }>> }): Check {
   const row = { ...values, id: 'preview', edition: String(ctx.edition), status: 'draft', package: ctx.package };
   const res = validateRow(row, 1, ctx.lists);
   const problems: Problem[] = [];
@@ -56,6 +56,7 @@ export function check(values: Record<string, string>, ctx: { edition: number; pa
   for (const w of res.warnings) if (!TEAM_FIELDS.includes(w.field)) notices.push({ field: w.field, message: italian(w) });
   // referente: not in the import (internal columns), required for the editor
   if (!values._client_contact_name?.trim()) problems.push({ field: '_client_contact_name', message: 'Campo obbligatorio' });
+  if (!values._commerciale?.trim()) problems.push({ field: '_commerciale', message: 'Scegliete il vostro commerciale' });
   const mail = values._client_contact_email?.trim() ?? '';
   if (!mail) problems.push({ field: '_client_contact_email', message: 'Campo obbligatorio' });
   else if (!EMAIL.test(mail)) problems.push({ field: '_client_contact_email', message: 'Email non valida' });
