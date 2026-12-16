@@ -171,11 +171,11 @@
   .card-events li + li::before { content: '|'; margin: 0 .8em; color: var(--ink-2); }
   .card-events a, .card-events span { min-height: 32px; padding: 0; font-size: calc(var(--u) * .92); }
 
-  .card-contacts-grid { grid-template-columns: 1fr 1fr; gap: 2cqi; font-size: calc(var(--u) * .86); line-height: 1.4; }
+  /* AGO 16/12: the address had a column too narrow (the social icons took a column of their own) and broke on
+     every word. Now address and links share the whole width, the icons sit under them on the right. */
+  .card-contacts-grid { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 2.5cqi; font-size: calc(var(--u) * .86); line-height: 1.4; }
   .card-links a { min-height: 0; padding: .1em 0; }
-  .card-contacts { display: grid; grid-template-columns: 1fr auto; column-gap: 1.6cqi; align-items: end; }
-  .card-contacts .card-rule { grid-column: 1 / -1; }
-  .card-social { margin: 0; gap: .5cqi; justify-content: flex-end; }
+  .card-social { margin: .6em 0 0; gap: .5cqi; justify-content: flex-end; }
   .card-social a { width: 2.2cqi; height: 2.2cqi; min-width: 28px; min-height: 28px; background: #b5b0a7; }
   .card-social svg { width: 55%; height: 55%; }
 
