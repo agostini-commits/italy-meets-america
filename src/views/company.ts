@@ -28,7 +28,9 @@ export function companyCard(c: Company, data: EditionData, eager: boolean) {
 
       <div class="card-body">
         <header class="card-head">
-          ${img[c.logo] ? html`<div class="card-logo">${picture(img[c.logo], { alt: `${c.name} logo`, sizes: '96px' })}</div>` : ''}
+          ${img[c.logo]
+            ? html`<div class="card-logo">${picture(img[c.logo], { alt: `${c.name} logo`, sizes: '96px' })}</div>`
+            : html`<div class="card-logo is-empty" aria-hidden="true"></div>`}
           <div class="card-id">
             <h1 id="name-${c.id}" class="card-name">${c.name}</h1>
             <p class="card-place">${c.city} <span aria-hidden="true">|</span><span class="sr-only">,</span> ${c.region}</p>

@@ -25,7 +25,14 @@ import { check, fieldLabel, previewCompany, previewImages, type Check } from './
 
 const params = new URLSearchParams(location.search);
 const mock = params.get('mock');
-const api: Api = mock ? mockApi((['journalist', 'designer'].includes(mock) ? mock : 'client') as Role, params.has('empty')) : remoteApi(params.get('k') ?? '');
+const api: Api = mock ? mockApi((['journalist', 'designer'].includes(mock) ? mock : 'client') as Role, params.has('empty') || mock === 'new') : remoteApi(params.get('k') ?? '');
+/** generic link (AGO 16/12): /edit/?invito=<code> → an empty card; the first save creates the row and the token */
+const invite = mock === 'new' ? 'mock' : params.get('invito');
+let isNew = false;
+let created: { link: string; email: string } | null = null;
+const STORE = 'ima-editor-k';
+const remember = (k: string) => { try { localStorage.setItem(STORE, k); } catch { /* private mode */ } };
+const remembered = () => { try { return localStorage.getItem(STORE); } catch { return null; } };
 const root = document.getElementById('editor')!;
 
 let data: Loaded;
@@ -36,12 +43,13 @@ let result: Check = { problems: [], notices: [], team: [] };
 
 const ROLE_LABEL: Record<Role, string> = { client: 'Cliente', journalist: 'Giornalista', designer: 'Grafica' };
 const STATUS_LABEL: Record<string, string> = {
-  draft: 'Bozza', to_client: 'Da compilare', in_review: 'In revisione Forbes Italia', approved: 'Approvata', published: 'Pubblicata',
+  draft: 'Bozza', to_client: 'Da compilare', in_review: 'In revisione Forbes Italia', new: 'Nuova scheda', approved: 'Approvata', published: 'Pubblicata',
 };
 
 // --- start ----------------------------------------------------------------------------------------
 
 async function start() {
+  if (invite && !params.get('k')) return startNew();
   if (!mock && !params.get('k')) return fatal('Link non valido', 'Usate il link personale ricevuto via email da Forbes Italia.');
   const res = await api.load();
   if (!res.ok) {
@@ -52,11 +60,39 @@ async function start() {
   data = res;
   values = { ...res.fields };
   state = res.state;
+  if (res.role === 'client' && params.get('k')) remember(params.get('k')!);
+  show();
+  for (const slot of slots()) if (values[slot]) void loadImage(slot);
+}
+
+async function startNew(fresh = false) {
+  const before = remembered();
+  if (before && !fresh && !mock) {
+    root.innerHTML = html`<div class="ed-fatal"><p class="ed-kicker">Forbes Italia · Italy meets America</p>
+      <h1>Bentornati</h1><p>Su questo browser avete già iniziato una scheda.</p>
+      <p class="ed-choice"><a class="ed-btn ed-btn-primary" href="?k=${before}">Riprendi la scheda</a> <button type="button" class="ed-btn" data-fresh>Inizia una nuova scheda</button></p></div>`.value;
+    root.querySelector('[data-fresh]')!.addEventListener('click', () => void startNew(true));
+    return;
+  }
+  const res = await api.start(invite!);
+  if (!res.ok) {
+    if (res.error === 'invite') return fatal('Link non più valido', 'Il link non è corretto o è stato disattivato. Scrivete a Forbes Italia per riceverne uno nuovo.');
+    if (res.error === 'setup') return fatal('Editor non ancora attivo', 'Il collegamento con il foglio dati non è configurato (EDITOR_API_URL).');
+    return fatal('Connessione non riuscita', 'Controllate la connessione e ricaricate la pagina.');
+  }
+  isNew = true;
+  data = { ok: true, role: 'client', id: '', edition: res.edition, package: '', fields: {}, lists: res.lists,
+    state: { status: 'new', locked: false, client_approved_on: '', journalist_approved_on: '', designer_approved_on: '' } };
+  values = { country: 'Italy' };
+  state = data.state;
+  show();
+}
+
+function show() {
   document.title = `${values.name || 'La vostra scheda'} – Italy meets America · Editor`;
   root.innerHTML = layout().value;
   bind();
   refresh();
-  for (const slot of slots()) if (values[slot]) void loadImage(slot);
 }
 
 function fatal(title: string, text: string) {
@@ -96,10 +132,12 @@ function layout(): Raw {
         ${data.role !== 'client' ? reviewPanel() : ''}
         <div class="ed-summary" data-summary></div>
         <form data-form novalidate>
-          ${SECTIONS.map((s) => html`
+          ${(isNew ? [...SECTIONS].sort((a, b) => Number(b.id === 'contact') - Number(a.id === 'contact')) : SECTIONS).map((s) => html`
             <fieldset class="ed-section" id="sec-${s.id}">
               <legend>${s.title}</legend>
-              ${s.intro ? html`<p class="ed-section-intro">${s.intro}</p>` : ''}
+              ${isNew && s.id === 'contact'
+                ? html`<p class="ed-section-intro"><b>Iniziamo da qui.</b> Con l’email del referente e il nome dell’azienda (sezione successiva) la scheda viene salvata e vi mandiamo via email il vostro link personale per tornare a completarla.</p>`
+                : s.intro ? html`<p class="ed-section-intro">${s.intro}</p>` : ''}
               ${s.id === 'contacts' ? mapsField() : ''}
               ${s.id === 'images' ? slots().map(uploadField) : ''}
               ${s.fields.map(field)}
@@ -324,6 +362,7 @@ async function flush(): Promise<boolean> {
   clearTimeout(timer);
   if (!dirty.size) return true;
   if (saving) { timer = window.setTimeout(() => void flush(), 500); return false; }
+  if (isNew) return createCard();
   saving = true;
   const keys = [...dirty];
   dirty.clear();
@@ -372,6 +411,40 @@ async function saveNow() {
     : 'Salvataggio non riuscito: controllate la connessione e premete di nuovo «Salva».';
 }
 
+const EMAIL_OK = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i;
+
+/** Generic link: the first save with name + contact e-mail creates the row; the page becomes ?k=<token>. */
+async function createCard(): Promise<boolean> {
+  if (!values.name?.trim() || !EMAIL_OK.test(values._client_contact_email?.trim() ?? '')) {
+    setSave('Per salvare servono il nome dell’azienda e l’email del referente', 'pending');
+    return false;
+  }
+  saving = true;
+  setSave('Creazione della scheda…', 'pending');
+  const res = await api.create(invite!, values);
+  saving = false;
+  if (!res.ok) {
+    if (res.error === 'exists') {
+      setSave('Scheda già esistente', 'error');
+      $('[data-banner]')!.innerHTML = html`<div class="ed-banner is-error"><b>Per questa email esiste già una scheda.</b> Vi abbiamo appena inviato a ${values._client_contact_email} il link per riprenderla: usate quello (qui non è stato salvato nulla).</div>`.value;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      dirty.clear();
+      return false;
+    }
+    setSave(res.error === 'busy' ? 'Troppe richieste in questo momento: riprovate tra qualche minuto' : 'Non salvato: controllate la connessione', 'error');
+    return false;
+  }
+  isNew = false;
+  dirty.clear();
+  data.id = res.id;
+  state = { ...state, status: 'to_client' };
+  created = { link: res.link, email: values._client_contact_email };
+  if (!mock) { remember(res.k); history.replaceState(null, '', `?k=${res.k}`); }
+  setSave(`Salvato alle ${new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}`, 'ok');
+  refresh();
+  return true;
+}
+
 function setSave(text: string, kind: 'ok' | 'pending' | 'error') {
   const el = $('[data-save]')!;
   el.textContent = text;
@@ -384,6 +457,7 @@ const MAX_MB = 30;
 
 async function upload(slot: Slot, file: File) {
   const msg = $(`[data-msg="${slot}"]`)!;
+  if (isNew && !(await flush())) { msg.textContent = 'Prima inserite il nome dell’azienda e l’email del referente: la scheda viene salvata e poi potete caricare le immagini.'; return; }
   const ok = slot === 'logo' ? /^image\/(svg\+xml|png|jpeg|webp)$/ : /^image\/(png|jpeg|webp)$/;
   if (!ok.test(file.type)) { msg.textContent = slot === 'logo' ? 'Formato non accettato: SVG, PNG o JPG.' : 'Formato non accettato: JPG, PNG o WebP.'; return; }
   if (file.size > MAX_MB * 1024 * 1024) { msg.textContent = `File troppo grande (massimo ${MAX_MB} MB).`; return; }
@@ -445,6 +519,7 @@ async function maps() {
   const input = $<HTMLInputElement>('#f-maps')!;
   const msg = $('[data-maps-msg]')!;
   if (!input.value.trim()) { msg.textContent = 'Incollate prima il link di Google Maps.'; return; }
+  if (isNew && !(await flush())) { msg.textContent = 'Prima inserite il nome dell’azienda e l’email del referente.'; return; }
   msg.textContent = 'Leggo l’indirizzo da Google Maps…';
   const res = await api.place(input.value.trim());
   if (!res.ok) { msg.textContent = 'Link non riconosciuto: compilate i campi a mano.'; return; }
@@ -561,7 +636,16 @@ function draw() {
   const st = $('[data-status]')!;
   st.textContent = STATUS_LABEL[state.status] ?? state.status;
   st.dataset.status = state.status;
-  $('[data-banner]')!.innerHTML = banner().value;
+  const bannerHtml = banner().value;
+  const bannerEl = $('[data-banner]')!;
+  if (bannerEl.dataset.html !== bannerHtml && !bannerEl.querySelector('.is-error')) {
+    bannerEl.innerHTML = bannerHtml;
+    bannerEl.dataset.html = bannerHtml;
+    bannerEl.querySelector('[data-copy]')?.addEventListener('click', (e) => {
+      const input = bannerEl.querySelector<HTMLInputElement>('.ed-link-row input')!;
+      void navigator.clipboard?.writeText(input.value).then(() => { (e.target as HTMLElement).textContent = 'Copiato'; }, () => input.select());
+    });
+  }
 
   // summary + approve
   const total = countRequired();
@@ -684,6 +768,10 @@ function banner(): Raw {
     return html`<div class="ed-banner is-done"><b>Scheda approvata${state.client_approved_on ? ` il ${state.client_approved_on}` : ''}.</b>
       ${state.status === 'in_review' ? 'È in revisione da parte della redazione e della grafica di Forbes Italia: non è più modificabile. Vi scriveremo se serviranno correzioni.'
         : 'È stata approvata da Forbes Italia e sarà pubblicata nello yearbook.'}</div>`;
+  }
+  if (data.role === 'client' && created) {
+    return html`<div class="ed-banner is-done"><b>Scheda creata e salvata.</b> Il vostro link personale è stato inviato a <b>${created.email}</b>: conservatelo per tornare a completarla quando volete.
+      <span class="ed-link-row"><input readonly value="${created.link}" aria-label="Link personale" /><button type="button" class="ed-btn" data-copy>Copia</button></span></div>`;
   }
   if (data.role === 'client') return html`<div class="ed-banner">Compilate i campi: l’anteprima della scheda si aggiorna mentre scrivete. Potete premere <b>Salva</b> in qualsiasi momento e tornare un altro giorno con lo stesso link: ritroverete tutto (il lavoro si salva comunque anche da solo). Quando è tutto completo, premete <b>Approva la scheda</b>.</div>`;
   if (state.status !== 'in_review') return html`<div class="ed-banner is-done">Stato attuale: <b>${STATUS_LABEL[state.status] ?? state.status}</b>. Non c’è nulla da rivedere.</div>`;

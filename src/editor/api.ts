@@ -35,7 +35,17 @@ export interface Fail {
   state?: State;
 }
 
+export interface Started {
+  ok: true;
+  edition: number;
+  lists: { sectors: string[]; regions: string[] };
+}
+
 export interface Api {
+  /** generic link: check the invite code, get the lists */
+  start(invite: string): Promise<Started | Fail>;
+  /** generic link: the first save creates the row; from then on the api uses the new token */
+  create(invite: string, fields: Record<string, string>): Promise<{ ok: true; k: string; id: string; link: string } | Fail>;
   load(): Promise<Loaded | Fail>;
   save(fields: Record<string, string>): Promise<{ ok: true; saved_at: string } | Fail>;
   upload(slot: Slot, file: File): Promise<{ ok: true; file: string } | Fail>;
@@ -47,7 +57,8 @@ export interface Api {
 
 const ENDPOINT = (import.meta.env.VITE_EDITOR_API as string | undefined) ?? '';
 
-export function remoteApi(k: string): Api {
+export function remoteApi(token: string): Api {
+  let k = token;
   const call = async <T>(body: Record<string, unknown>): Promise<T | Fail> => {
     if (!ENDPOINT) return { ok: false, error: 'setup' };
     try {
@@ -59,6 +70,12 @@ export function remoteApi(k: string): Api {
     }
   };
   return {
+    start: (invite) => call({ action: 'start', invite }),
+    create: async (invite, fields) => {
+      const res = await call<{ ok: true; k: string; id: string; link: string }>({ action: 'create', invite, fields });
+      if (res.ok) k = res.k;
+      return res;
+    },
     load: () => call({ action: 'load' }),
     save: (fields) => call({ action: 'save', fields }),
     upload: async (slot, file) => call({ action: 'upload', slot, mime: file.type, name: file.name, data: await toBase64(file) }),
@@ -97,6 +114,8 @@ export function mockApi(role: Role, empty: boolean): Api {
   const state: State = { status: role === 'client' ? 'to_client' : 'in_review', locked: role !== 'client', client_approved_on: role === 'client' ? '' : '16/12/2026 12:40', journalist_approved_on: '', designer_approved_on: '' };
   const wait = <T>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), 250));
   return {
+    start: () => wait({ ok: true, edition: 2026, lists: { sectors: ['Food & Beverage', 'Wine & Spirits', 'Fashion & Luxury', 'Hospitality & Travel'], regions: ['Campania', 'Lazio', 'Lombardy', 'Piedmont'] } }),
+    create: (_i, f) => { Object.assign(fields, f); return wait({ ok: true, k: 'mock' + 'x'.repeat(30), id: 'new-company', link: `${location.origin}/edit/?mock=1` }); },
     load: () => wait({ ok: true, role, id: 'bellavista', edition: 2026, package: 'corporate', fields: { ...fields }, state: { ...state },
       lists: { sectors: ['Food & Beverage', 'Wine & Spirits', 'Fashion & Luxury', 'Hospitality & Travel', 'Nautical & Yachting', 'Technology & Innovation'],
         regions: ['Campania', 'Lazio', 'Lombardy', 'Piedmont', 'Sardinia', 'Tuscany', 'Veneto'] } }),
