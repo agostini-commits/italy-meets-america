@@ -159,3 +159,11 @@ img { max-width: 100%; height: auto; display: block; }
   border-radius: 50%; border: 1.5px dashed #d93025; color: #d9302599; background: #fff8f7; }
 .ed-stage .ed-social-missing svg { width: 55%; height: 55%; }
 .ed-stage .ed-social-note { flex-basis: 100%; text-align: right; margin: 0 0 4px; font: 600 10px/1.2 var(--sans); letter-spacing: .04em; text-transform: uppercase; color: #b3261e; }
+
+/* click on the card → the field (AGO 16/12) */
+.ed-stage [data-go] { cursor: pointer; }
+.ed-stage [data-go]:hover { outline: 2px dashed var(--gold); outline-offset: 3px; }
+.ed-stage .card-photo[data-go]:hover { outline-offset: -6px; outline-color: #fff; }
+.ed-stage .card-section[data-go]:hover:has([data-go]:hover), .ed-stage .card-signature:hover:has(li:hover), .ed-stage .card-contacts:hover:has([data-go]:hover) { outline: none; }
+.ed-field.is-flash { animation: ed-flash 1.6s ease-out; }
+@keyframes ed-flash { 0%, 30% { background: #fdf1d6; box-shadow: 0 0 0 6px #fdf1d6; } 100% { background: transparent; box-shadow: 0 0 0 6px transparent; } }

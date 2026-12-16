@@ -264,6 +264,14 @@ function bind() {
 
   for (const t of $$('[data-tab]')) t.addEventListener('click', () => setTab(t.dataset.tab!));
 
+  // click on the card → the field of the form (the innermost marked part wins: a signature before the box)
+  $('[data-stage]')!.addEventListener('click', (e) => {
+    const el = (e.target as Element).closest('[data-go]');
+    if (!el) return;
+    e.preventDefault();
+    goTo(el.getAttribute('data-go')!, true);
+  });
+
   $('[data-approve]')?.addEventListener('click', () => void approve());
   $('[data-save-now]')?.addEventListener('click', () => void saveNow());
   for (const b of $$('[data-review-go]')) b.addEventListener('click', () => void review(b.dataset.reviewGo as 'approve' | 'changes'));
@@ -278,11 +286,17 @@ function setTab(tab: string) {
   fit();
 }
 
-function goTo(key: string) {
+function goTo(key: string, flash = false) {
   setTab('form');
   const el = root.querySelector<HTMLElement>(`[data-field="${key}"]`) ?? root.querySelector<HTMLElement>(`[data-wrap="${key}"]`);
   el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  if (el && 'focus' in el) setTimeout(() => el.focus({ preventScroll: true }), 300);
+  if (el && 'focus' in el && !(el as HTMLInputElement).disabled) setTimeout(() => el.focus({ preventScroll: true }), 350);
+  const wrap = root.querySelector<HTMLElement>(`[data-wrap="${key}"]`);
+  if (flash && wrap) {
+    wrap.classList.remove('is-flash');
+    void wrap.offsetWidth; // restart the animation
+    wrap.classList.add('is-flash');
+  }
 }
 
 function note(text: string) {
@@ -584,6 +598,7 @@ function draw() {
     }
     for (const a of stage.querySelectorAll('a')) { a.setAttribute('tabindex', '-1'); a.addEventListener('click', (e) => e.preventDefault()); }
     showMissingSocials(stage);
+    markFields(stage);
   }
   fit();
 }
@@ -602,13 +617,51 @@ function showMissingSocials(stage: HTMLElement) {
     contacts.append(list);
   }
   const missing = SOCIALS.filter((k) => !/^https:\/\//.test((values[`social_${k}`] ?? '').trim()));
-  list.insertAdjacentHTML('beforeend', missing.map((k) => html`<li class="ed-social-missing" title="${SOCIAL_LABEL[k]}: non inserito">
+  list.insertAdjacentHTML('beforeend', missing.map((k) => html`<li class="ed-social-missing" data-social="${k}" title="${SOCIAL_LABEL[k]}: non inserito">
     <span><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">${raw(SOCIAL_ICONS[k])}</svg></span></li>`.value).join(''));
   if (missing.length) {
     const tag = document.createElement('li');
     tag.className = 'ed-social-note';
     tag.textContent = missing.length === SOCIALS.length ? 'Social non inseriti' : `${missing.length} social non inseriti`;
     list.prepend(tag);
+  }
+}
+
+/**
+ * Click on a part of the card → the form scrolls to its field (AGO 16/12). Every part of the preview gets
+ * data-go="<field>"; one listener on the stage (bind) does the rest.
+ */
+function markFields(stage: HTMLElement) {
+  const mark = (sel: string, field: string | ((el: Element, i: number) => string)) =>
+    stage.querySelectorAll(sel).forEach((el, i) => el.setAttribute('data-go', typeof field === 'string' ? field : field(el, i)));
+  mark('.card-photo', 'photo');
+  mark('.card-sector', 'sector');
+  mark('.card-headline', 'headline');
+  mark('.card-logo', 'logo');
+  mark('.card-name', 'name');
+  mark('.card-place', 'city');
+  mark('.card-intro', 'intro');
+  mark('.card-mv > div', (_, i) => (i === 0 ? 'mission' : 'vision'));
+  mark('.card-quote blockquote', 'quote');
+  mark('.card-quote figcaption', 'quote_author');
+  mark('.card-connect > div', (_, i) => (i === 0 ? 'who_should_connect' : 'what_to_discover'));
+  mark('.card-since', 'since');
+  mark('.card-signature', 'signature_1');
+  mark('.card-signature li', (_, i) => `signature_${i + 1}`);
+  mark('.card-events li', (_, i) => `us_event_${i + 1}_name`);
+  mark('.card-section', (el) =>
+    el.querySelector('.card-events') ? 'us_event_1_name' : el.classList.contains('card-contacts') ? 'company_legal_name' : el.querySelector('.card-gallery') ? 'gallery_1' : 'what_they_bring');
+  mark('.card-contacts address', 'company_legal_name');
+  mark('.card-links a[href^="mailto:"]', (_, i) => `email_${i + 1}`);
+  mark('.card-links .card-web', 'website');
+  mark('.card-social a[data-label]', (el) => `social_${el.getAttribute('data-label')}`);
+  mark('.ed-social-missing', (el) => `social_${el.getAttribute('data-social')}`);
+  mark('.ed-social-note', 'social_instagram');
+  mark('.card-gallery img, .card-gallery .img-missing', (_, i) => `gallery_${i + 1}`);
+  for (const el of stage.querySelectorAll('[data-go]')) {
+    const key = el.getAttribute('data-go')!;
+    if (!FIELD[key] && !(slots() as string[]).includes(key)) el.removeAttribute('data-go');
+    else el.setAttribute('title', `Modifica: ${fieldLabel(key)}`);
   }
 }
 
