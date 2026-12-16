@@ -38,8 +38,9 @@ Handoff for Claude Code. Full documentation in README.md.
   folder) when a file is missing, line breaks of intro / what_they_bring as `<br>` (InDesign Data Merge breaks on returns).
 - There is no HTML preview file (AGO 04/11): the visual reference is the PDF.
 - Mobile card (04/11): `src/views/company.ts` + `src/styles/card.css`; quote without quotation marks, as in the PDF.
-- Desktop (AGO 04/11, option 1): spread with photo 38% / text 62%, text 13–16 px; width rule in `card.css`
-  (fits 297:210 on screens ≥ ~1050 px tall, on laptops grows a little: ~840 px is the shortest a card gets at 13 px).
+- Desktop (AGO 16/12, replaces option 1 of 04/11): two A4 portrait pages side by side, photo 50% / text 50%, like the
+  approved PDF and the "Magazine" print; intro in serif (Playfair 400 in place of Quarto Light), text 12–15 px; width rule
+  in `card.css` (fits 297:210 on tall screens, on laptops the spread grows taller with a short scroll).
 - Flipbook (04/11): `src/flip.ts` (keys, swipe, slide with View Transitions, preload), `src/styles/flip.css`;
   `card_view` carries `via` (link, button, key, swipe). Order of the cards = import order (`scripts/lib/order.ts`).
 - Index (04/11): search and filters in `src/search.ts` (pure, tests), page in `src/views/companies.ts`

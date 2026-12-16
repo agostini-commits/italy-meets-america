@@ -34,8 +34,8 @@
 .card-name { margin: 0; font: 700 34px/1.05 var(--serif); letter-spacing: -.01em; overflow-wrap: anywhere; }
 .card-place { margin: 6px 0 0; font: 400 13px/1.3 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); }
 
-.card-intro { margin: 20px 0 22px; hyphens: auto; hyphenate-limit-chars: 10 5 5; }
-.card-intro::first-letter { float: left; font: 700 4.1em/.78 var(--serif); margin: 5px 9px 0 -2px; color: var(--ink); }
+.card-intro { margin: 20px 0 22px; font-family: var(--serif); font-weight: 400; line-height: 1.5; hyphens: auto; hyphenate-limit-chars: 10 5 5; }
+.card-intro::first-letter { float: left; font: 400 4.1em/.78 var(--serif); margin: 5px 9px 0 -2px; color: var(--ink); }
 .card-intro strong { font-weight: 700; }
 
 .card-label, .card-facts-label { margin: 0; font: 600 11px/1.3 var(--sans); letter-spacing: .12em; text-transform: uppercase; }
@@ -81,6 +81,7 @@
 .card-contacts-grid { display: grid; gap: 10px; font-size: 14px; line-height: 1.45; }
 .card-contacts address { font-style: normal; }
 .card-links { list-style: none; margin: 0; padding: 0; }
+.card-links a[href^="mailto:"] { text-decoration: none; }
 .card-links a { display: inline-flex; align-items: center; min-height: 44px; overflow-wrap: anywhere; }
 .card-social { list-style: none; display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 0; padding: 0; }
 .card-social a { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: #77726a; color: #fff; text-decoration: none; }
@@ -101,8 +102,9 @@
   .card-gallery { grid-template-columns: repeat(3, 1fr); }
 }
 
-/* --- desktop (≥ 900 px): spread 297:210, photo left (36–50%), text right ---------------------
- * Decision AGO 04/11 (option 1): photo 38% / text 62% (like the "Single sheet" print), text 13–16 px.
+/* --- desktop (≥ 900 px): spread 297:210 = two A4 portrait pages side by side, as in the PDF -----
+ * Decision AGO 16/12 (replaces option 1 of 04/11): photo page 50% / text page 50%, like the
+ * "Magazine" print and the approved PDF, so the screen and the printed yearbook look the same. Text 12–15 px.
  * On screens ≥ ~1050 px tall the spread fits at 297:210; on laptops it grows a little taller (short scroll).
  * Every size derives from --u = text size, which scales with the spread width (container query
  * units) between 13 and 16 px. If a long card does not fit, the spread grows taller instead of
@@ -111,7 +113,7 @@
 @media (min-width: 900px) {
   :root { --spread-w: min(1400px, 100vw - 64px, max((100svh - 150px) * 297 / 210, 1150px)); }
   .card {
-    --u: clamp(13px, 1.12cqi, 16px);
+    --u: clamp(12px, .98cqi, 15px);
     --pad-x: 3cqi;
     --pad-y: 2.2cqi;
     /* Fits the screen height when possible; never narrower than 1150 px (where a card at 13 px is
@@ -119,7 +121,7 @@
     width: var(--spread-w);
     margin: 24px auto;
     display: grid;
-    grid-template-columns: 38fr 62fr;
+    grid-template-columns: 1fr 1fr;
     aspect-ratio: 297 / 210;
     container-type: inline-size;
     box-shadow: 0 1px 2px rgb(0 0 0 / .08), 0 18px 50px rgb(0 0 0 / .22);
@@ -129,20 +131,21 @@
   .card-photo-img { position: absolute; inset: 0; }
   .card-photo-text { padding: 0 2.4cqi var(--pad-y); }
   .card-sector { font-size: max(10px, calc(var(--u) * .78)); }
-  .card-headline { font-size: clamp(34px, 3.9cqi, 56px); margin: .15em 0 .45em; }
+  .card-headline { font-size: clamp(36px, 4.3cqi, 62px); margin: .15em 0 .45em; }
   .card-footer { font-size: max(10px, calc(var(--u) * .74)); }
 
   .card-body { padding: var(--pad-y) var(--pad-x); line-height: 1.45; display: flex; flex-direction: column; box-shadow: inset 14px 0 18px -16px rgb(0 0 0 / .28); }
   .card-head { gap: 1.6cqi; padding-bottom: calc(var(--u) * 1.1); }
-  .card-logo { width: 7.5cqi; }
-  .card-logo img { max-height: 5cqi; }
-  .card-name { font-size: calc(var(--u) * 2.75); }
-  .card-place { font-size: calc(var(--u) * .9); margin-top: .3em; }
+  .card-head { gap: 3cqi; }
+  .card-logo { width: 8.5cqi; }
+  .card-logo img { max-height: 5.5cqi; }
+  .card-name { font-size: calc(var(--u) * 2.9); }
+  .card-place { font-size: var(--u); letter-spacing: .03em; color: var(--ink); margin-top: .25em; }
 
-  .card-intro { margin: calc(var(--u) * 1.1) 0; font-size: var(--u); line-height: 1.5; text-align: justify; hyphens: auto; }
-  .card-intro::first-letter { font-size: 3.55em; margin: .1em .14em 0 -.05em; }
+  .card-intro { margin: calc(var(--u) * 1.1) 0; font-size: calc(var(--u) * 1.04); line-height: 1.42; text-align: justify; hyphens: auto; }
+  .card-intro::first-letter { font-size: 3.4em; font-weight: 400; margin: .08em .1em 0 -.05em; }
 
-  .card-label, .card-facts-label { font-size: max(10px, calc(var(--u) * .74)); }
+  .card-label, .card-facts-label { font-size: max(10px, calc(var(--u) * .8)); letter-spacing: .03em; }
   .card-mv { padding: calc(var(--u) * .9) 0; gap: 2.4cqi; }
   .card-mv dd, .card-connect dd, .card-section p { font-size: calc(var(--u) * .92); margin-top: .35em; }
 
@@ -173,7 +176,7 @@
   .card-contacts { display: grid; grid-template-columns: 1fr auto; column-gap: 1.6cqi; align-items: end; }
   .card-contacts .card-rule { grid-column: 1 / -1; }
   .card-social { margin: 0; gap: .5cqi; justify-content: flex-end; }
-  .card-social a { width: 2.6cqi; height: 2.6cqi; min-width: 30px; min-height: 30px; }
+  .card-social a { width: 2.2cqi; height: 2.2cqi; min-width: 28px; min-height: 28px; background: #b5b0a7; }
   .card-social svg { width: 55%; height: 55%; }
 
   .card-gallery { grid-template-columns: repeat(3, 1fr); }
