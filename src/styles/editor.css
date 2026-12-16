@@ -153,3 +153,9 @@ img { max-width: 100%; height: auto; display: block; }
 .ed-dialog form { padding: 24px; }
 .ed-dialog h2 { margin: 0 0 10px; font: 700 24px var(--serif); }
 .ed-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+
+/* preview: social links not filled in (dashed, faded) + a small label */
+.ed-stage .ed-social-missing span { display: grid; place-items: center; width: 2.2cqi; height: 2.2cqi; min-width: 28px; min-height: 28px;
+  border-radius: 50%; border: 1.5px dashed #d93025; color: #d9302599; background: #fff8f7; }
+.ed-stage .ed-social-missing svg { width: 55%; height: 55%; }
+.ed-stage .ed-social-note { flex-basis: 100%; text-align: right; margin: 0 0 4px; font: 600 10px/1.2 var(--sans); letter-spacing: .04em; text-transform: uppercase; color: #b3261e; }

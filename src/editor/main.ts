@@ -16,6 +16,8 @@ import '../styles/editor.css';
 import { html, raw, type Raw } from '../lib/html';
 import { PACKAGE_INFO, PACKAGES } from '../schema';
 import { companyCard } from '../views/company';
+import { SOCIAL_ICONS, SOCIAL_LABEL } from '../lib/icons';
+import { SOCIALS } from '../schema';
 import type { Edition } from '../types';
 import { mockApi, remoteApi, type Api, type Loaded, type Role, type State } from './api';
 import { FIELD, SECTIONS, SLOT_LABEL, type Field, type Slot } from './fields';
@@ -581,8 +583,33 @@ function draw() {
       if (keep) { img.replaceWith(keep); old.delete(img.getAttribute('src')); }
     }
     for (const a of stage.querySelectorAll('a')) { a.setAttribute('tabindex', '-1'); a.addEventListener('click', (e) => e.preventDefault()); }
+    showMissingSocials(stage);
   }
   fit();
+}
+
+/**
+ * Preview only (AGO 16/12): the social links not filled in appear as dashed grey circles, so the client
+ * sees that they are missing. On the published card there are only the filled ones.
+ */
+function showMissingSocials(stage: HTMLElement) {
+  const contacts = stage.querySelector('.card-contacts');
+  if (!contacts) return;
+  let list = contacts.querySelector('.card-social');
+  if (!list) {
+    list = document.createElement('ul');
+    list.className = 'card-social';
+    contacts.append(list);
+  }
+  const missing = SOCIALS.filter((k) => !/^https:\/\//.test((values[`social_${k}`] ?? '').trim()));
+  list.insertAdjacentHTML('beforeend', missing.map((k) => html`<li class="ed-social-missing" title="${SOCIAL_LABEL[k]}: non inserito">
+    <span><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">${raw(SOCIAL_ICONS[k])}</svg></span></li>`.value).join(''));
+  if (missing.length) {
+    const tag = document.createElement('li');
+    tag.className = 'ed-social-note';
+    tag.textContent = missing.length === SOCIALS.length ? 'Social non inseriti' : `${missing.length} social non inseriti`;
+    list.prepend(tag);
+  }
 }
 
 function countRequired() {
