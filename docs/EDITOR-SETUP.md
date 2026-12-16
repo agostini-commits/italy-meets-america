@@ -65,6 +65,7 @@ la pagina `/edit/` parla con il foglio.
   *Approva* / *Chiedi modifiche al cliente*). Approvata da entrambi → `approved` → pubblicazione automatica.
 - **Riaprire una scheda a mano**: rimettete `status` = `to_client` nella riga.
 - **Storico**: ogni passaggio è scritto in cima a `_internal_notes`, con data e ora.
+- **Salva**: accanto ad «Approva» il cliente ha il pulsante **Salva** (AGO 16/12): salva tutti i campi e conferma che può tornare un altro giorno con lo stesso link. Il salvataggio automatico resta.
 - **Prova senza foglio**: `https://italy-meets-america.netlify.app/edit/?mock=1` (cliente, dati Bellavista),
   `?mock=1&empty=1` (scheda vuota), `?mock=journalist` (revisione). Niente viene salvato.
 

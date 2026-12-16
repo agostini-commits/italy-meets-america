@@ -105,7 +105,11 @@ function layout(): Raw {
         </form>
         ${data.role === 'client' ? html`
           <div class="ed-approve">
-            <button type="button" class="ed-btn ed-btn-primary" data-approve>Approva la scheda</button>
+            <div class="ed-approve-row">
+              <button type="button" class="ed-btn ed-btn-save" data-save-now>Salva</button>
+              <button type="button" class="ed-btn ed-btn-primary" data-approve>Approva la scheda</button>
+            </div>
+            <p class="ed-saved-note" data-saved-note role="status"></p>
             <p class="ed-approve-note" data-approve-note></p>
           </div>` : ''}
       </section>
@@ -260,6 +264,7 @@ function bind() {
   for (const t of $$('[data-tab]')) t.addEventListener('click', () => setTab(t.dataset.tab!));
 
   $('[data-approve]')?.addEventListener('click', () => void approve());
+  $('[data-save-now]')?.addEventListener('click', () => void saveNow());
   for (const b of $$('[data-review-go]')) b.addEventListener('click', () => void review(b.dataset.reviewGo as 'approve' | 'changes'));
 
   new ResizeObserver(fit).observe($('.ed-stage-wrap')!);
@@ -293,6 +298,8 @@ let saving = false;
 function schedule(key: string) {
   if (!editable()) return;
   dirty.add(key);
+  const note = $('[data-saved-note]');
+  if (note) note.textContent = ''; // new changes: the "saved" message no longer holds
   setSave('Modifiche da salvare…', 'pending');
   clearTimeout(timer);
   timer = window.setTimeout(() => void flush(), 1200);
@@ -323,6 +330,31 @@ async function flush(): Promise<boolean> {
     timer = window.setTimeout(() => void flush(), 5000);
   }
   return false;
+}
+
+/**
+ * "Salva" (AGO 16/12): the work is saved anyway while typing, but the client wants to see it saved before
+ * leaving and coming back another day. Sends every field of the form, then says so in words.
+ */
+async function saveNow() {
+  if (!editable()) return;
+  const btn = $<HTMLButtonElement>('[data-save-now]')!;
+  const out = $('[data-saved-note]')!;
+  btn.disabled = true;
+  btn.textContent = 'Salvataggio…';
+  out.textContent = '';
+  while (saving) await new Promise((r) => setTimeout(r, 200)); // an autosave is running: wait for it
+  for (const f of SECTIONS.flatMap((x) => x.fields)) dirty.add(f.key);
+  const ok = await flush();
+  btn.disabled = false;
+  btn.textContent = 'Salva';
+  const missing = new Set(result.problems.map((p) => p.field)).size;
+  out.dataset.kind = ok ? 'ok' : 'error';
+  out.textContent = ok
+    ? `Bozza salvata alle ${new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}. ` +
+      (missing ? `Mancano ancora ${missing} ${missing === 1 ? 'campo' : 'campi'}: potete chiudere e tornare quando volete con lo stesso link, ritroverete tutto.`
+        : 'È tutto completo: quando siete pronti premete «Approva la scheda».')
+    : 'Salvataggio non riuscito: controllate la connessione e premete di nuovo «Salva».';
 }
 
 function setSave(text: string, kind: 'ok' | 'pending' | 'error') {
@@ -564,7 +596,7 @@ function banner(): Raw {
       ${state.status === 'in_review' ? 'È in revisione da parte della redazione e della grafica di Forbes Italia: non è più modificabile. Vi scriveremo se serviranno correzioni.'
         : 'È stata approvata da Forbes Italia e sarà pubblicata nello yearbook.'}</div>`;
   }
-  if (data.role === 'client') return html`<div class="ed-banner">Compilate i campi: l’anteprima della scheda si aggiorna mentre scrivete e il lavoro si salva da solo. Quando è tutto completo, premete <b>Approva la scheda</b>.</div>`;
+  if (data.role === 'client') return html`<div class="ed-banner">Compilate i campi: l’anteprima della scheda si aggiorna mentre scrivete. Potete premere <b>Salva</b> in qualsiasi momento e tornare un altro giorno con lo stesso link: ritroverete tutto (il lavoro si salva comunque anche da solo). Quando è tutto completo, premete <b>Approva la scheda</b>.</div>`;
   if (state.status !== 'in_review') return html`<div class="ed-banner is-done">Stato attuale: <b>${STATUS_LABEL[state.status] ?? state.status}</b>. Non c’è nulla da rivedere.</div>`;
   return html``;
 }
