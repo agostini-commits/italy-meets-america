@@ -39,7 +39,7 @@ export interface Api {
   load(): Promise<Loaded | Fail>;
   save(fields: Record<string, string>): Promise<{ ok: true; saved_at: string } | Fail>;
   upload(slot: Slot, file: File): Promise<{ ok: true; file: string } | Fail>;
-  image(slot: Slot): Promise<{ ok: true; file: string; url: string; width?: number; height?: number } | Fail>;
+  image(slot: Slot): Promise<{ ok: true; file: string; url: string; width?: number; height?: number; missing?: boolean } | Fail>;
   place(link: string): Promise<{ ok: true; fields: Record<string, string>; note?: string } | Fail>;
   approve(fields: Record<string, string>): Promise<{ ok: true; state: State } | Fail>;
   review(decision: 'approve' | 'changes', note: string): Promise<{ ok: true; state: State; published: boolean } | Fail>;
