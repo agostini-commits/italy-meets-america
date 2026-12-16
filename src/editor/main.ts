@@ -400,6 +400,7 @@ async function upload(slot: Slot, file: File) {
   label.textContent = 'Sostituisci';
   if (res.ok) {
     values[slot] = res.file;
+    lost.delete(slot);
     setSave('Immagine salvata', 'ok');
   } else {
     msg.textContent = res.error === 'locked' ? 'Scheda bloccata.' : res.error === 'size' ? 'File troppo grande.' : 'Caricamento non riuscito: riprovate.';
@@ -417,8 +418,16 @@ function size(url: string): Promise<{ width: number; height: number }> {
   });
 }
 
+/** Files named in the sheet but not in the Drive photo folder: they block the approval, like an empty field. */
+const lost = new Set<Slot>();
+
 async function loadImage(slot: Slot) {
   const res = await api.image(slot);
+  if (res.ok && res.missing && !images[slot]) {
+    lost.add(slot);
+    refresh();
+    return;
+  }
   if (!res.ok || !res.url) {
     if (res.ok && !res.url) $(`[data-file="${slot}"]`)!.textContent = `${values[slot]} (anteprima non disponibile)`;
     return;
@@ -511,6 +520,7 @@ function refresh() {
 function draw() {
   const dims = Object.fromEntries(Object.entries(images).map(([k, v]) => [k, { width: v!.width ?? 0, height: v!.height ?? 0 }]));
   result = check(values, { edition: data.edition, package: data.package, lists: data.lists, dims });
+  for (const slot of lost) result.problems.push({ field: slot, message: 'File non trovato nella cartella: caricatelo di nuovo' });
   const byField = new Map<string, string[]>();
   for (const p of result.problems) byField.set(p.field, [...(byField.get(p.field) ?? []), p.message]);
   const notices = new Map<string, string[]>();
