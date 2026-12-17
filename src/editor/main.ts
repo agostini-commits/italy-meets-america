@@ -226,7 +226,7 @@ function reviewPanel(): Raw {
   return html`
     <div class="ed-review" data-review>
       <h2>Revisione · ${ROLE_LABEL[data.role]}</h2>
-      <p>Il cliente ha approvato la scheda. Controllate testi e impaginazione nell’anteprima: quando giornalista e grafica approvano entrambi, la scheda va online da sola.</p>
+      <p>Il cliente ha approvato la scheda. Controllate testi e impaginazione nell’anteprima: quando giornalista e grafica approvano entrambi, il cliente e il suo commerciale ricevono un’email di conferma.</p>
       <ul class="ed-approvals" data-approvals></ul>
       <label for="f-note" class="ed-label">Note per il cliente (se chiedete modifiche)</label>
       <textarea id="f-note" rows="3" data-note placeholder="Es. Accorciare la presentazione, la foto è troppo scura…"></textarea>
@@ -580,7 +580,7 @@ async function review(decision: 'approve' | 'changes') {
   if (res.ok) {
     state = res.state;
     msg.textContent = decision === 'changes' ? 'Scheda riaperta: il cliente ha ricevuto le vostre note via email.'
-      : res.published ? 'Approvata da entrambi: la pubblicazione è partita, la scheda sarà online tra pochi minuti.'
+      : res.approved ? 'Approvata da entrambi: il cliente e il commerciale hanno ricevuto l’email di conferma. La scheda andrà online con la prossima pubblicazione.'
       : 'Approvazione registrata. Manca l’altra revisione.';
   } else {
     msg.textContent = res.error === 'not_in_review' ? 'La scheda non è più in revisione (già approvata o riaperta).' : 'Operazione non riuscita: riprovate.';

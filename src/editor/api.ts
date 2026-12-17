@@ -52,7 +52,7 @@ export interface Api {
   image(slot: Slot): Promise<{ ok: true; file: string; url: string; width?: number; height?: number; missing?: boolean } | Fail>;
   place(link: string): Promise<{ ok: true; fields: Record<string, string>; note?: string } | Fail>;
   approve(fields: Record<string, string>): Promise<{ ok: true; state: State } | Fail>;
-  review(decision: 'approve' | 'changes', note: string): Promise<{ ok: true; state: State; published: boolean } | Fail>;
+  review(decision: 'approve' | 'changes', note: string): Promise<{ ok: true; state: State; approved: boolean } | Fail>;
 }
 
 const ENDPOINT = (import.meta.env.VITE_EDITOR_API as string | undefined) ?? '';
@@ -127,7 +127,7 @@ export function mockApi(role: Role, empty: boolean): Api {
     review: (d) => {
       if (d === 'approve') state[role === 'journalist' ? 'journalist_approved_on' : 'designer_approved_on'] = new Date().toLocaleString('it-IT');
       else Object.assign(state, { status: 'to_client', client_approved_on: '' });
-      return wait({ ok: true, state: { ...state }, published: false });
+      return wait({ ok: true, state: { ...state }, approved: !!(state.journalist_approved_on && state.designer_approved_on) });
     },
   };
 }

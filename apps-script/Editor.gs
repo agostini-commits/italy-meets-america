@@ -10,7 +10,8 @@
  *        │                                              │  each with a personal review link (same page, ?k=<token>)
  *        └──── one of them asks for changes ◀───────────┤
  *                                                       ▼  both approve
- *                                                    approved ──▶ "Publish to site" starts by itself
+ *                                                    approved ──▶ e-mail to the client and its sales person (AGO 17/12:
+ *                                                                 no automatic publication, next "Publish to site")
  *
  * This file is a Web App of the sheet script (setup: docs/EDITOR-SETUP.md):
  *   Deploy → New deployment → Web app · Execute as: Me · Who has access: Anyone.
@@ -393,7 +394,7 @@ function imaEdApprove_(t, found, fields) {
         htmlBody: imaEdMail_('Ciao,',
           '<b>' + imaEdEsc_(values.name) + '</b> ha approvato la sua scheda dello yearbook Italy meets America.<br>' +
           'Ti chiediamo la revisione come ' + (role === 'journalist' ? '<b>giornalista</b>' : '<b>grafica</b>') +
-          ': quando approvate entrambi, la scheda va online da sola.',
+          ': quando approvate entrambi, il cliente e il suo commerciale ricevono un\'email di conferma e la scheda andrà online con la prossima pubblicazione.',
           imaEdLink_(t.ss, tokens[role]), 'Apri la scheda da rivedere'),
       });
     } catch (err) { imaEdNote_(t, found, 'Review e-mail to ' + to + ' not sent: ' + err.message); }
@@ -501,7 +502,7 @@ function imaEdReview_(t, found, decision, note) {
   var now = imaEdNow_();
   var who = IMA_ED.ROLES[found.role];
   var name = imaEdStr_(imaEdGet_(t, found, 'name'));
-  var publish = false;
+  var publish = false; // both approved (no automatic publication since 17/12)
 
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
@@ -539,14 +540,29 @@ function imaEdReview_(t, found, decision, note) {
       } catch (err) { imaEdNote_(t, found, 'Changes e-mail to the client not sent: ' + err.message); }
     }
   }
-  if (publish) {
-    try {
-      var res = imaGithub_('post', '/actions/workflows/' + IMA.WORKFLOW + '/dispatches',
-        { ref: IMA.REF, inputs: { requested_by: 'editor: ' + name + ' approved by journalist and designer' } });
-      imaEdNote_(t, found, now + (res.getResponseCode() === 204 ? ' publication started' : ' publication NOT started (' + res.getResponseCode() + ')'));
-    } catch (err) { imaEdNote_(t, found, now + ' publication NOT started: ' + err.message); }
+  // AGO 17/12: no automatic publication. When both have approved, the client and its sales person get an
+  // e-mail; the card goes online with the next "Publish to site".
+  var approved = publish;
+  if (approved) {
+    var client = imaEdStr_(imaEdGet_(t, found, '_client_contact_email'));
+    var cc = imaEdCc_(t, found);
+    if (client || cc) {
+      try {
+        MailApp.sendEmail({
+          to: client || cc,
+          cc: client ? cc : '',
+          subject: 'Italy meets America – ' + name + ': la scheda è approvata',
+          htmlBody: imaEdMail_('Gentile ' + imaEdEsc_(imaEdStr_(imaEdGet_(t, found, '_client_contact_name')) || 'cliente') + ',',
+            'la scheda di <b>' + imaEdEsc_(name) + '</b> per lo yearbook <i>Italy meets America</i> di Forbes Italia è stata ' +
+            'approvata dalla nostra redazione e dalla grafica. È pronta per la pubblicazione: vi avviseremo quando sarà online.<br><br>' +
+            'Dal link qui sotto potete rivederla in qualsiasi momento (non è più modificabile).',
+            imaEdLink_(t.ss, imaEdStr_(imaEdGet_(t, found, '_edit_token'))), 'Vedi la scheda'),
+        });
+        imaEdNote_(t, found, now + ' approval e-mail sent to ' + [client, cc].filter(String).join(', '));
+      } catch (err) { imaEdNote_(t, found, now + ' approval e-mail NOT sent: ' + err.message); }
+    }
   }
-  return { ok: true, published: publish, state: imaEdFresh_(t, found) };
+  return { ok: true, approved: approved, state: imaEdFresh_(t, found) };
 }
 
 /** State of the row as it is now in the sheet (after the writes of this request). */
