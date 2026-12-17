@@ -368,15 +368,17 @@ function imaEdApprove_(t, found, fields) {
     var problems = imaEdProblems_(values);
     if (problems.length) return { ok: false, error: 'incomplete', problems: problems };
 
+    // 17/12: the approval columns can have a strict "valid date" rule in the sheet: a Date, never a text.
+    // The status changes LAST, so a write that fails never leaves a card locked without its review links.
     var now = imaEdNow_();
-    imaEdSet_(t, found.row, 'status', 'in_review');
-    imaEdSet_(t, found.row, '_client_approved_on', now);
+    imaEdSet_(t, found.row, '_client_approved_on', new Date());
     imaEdSet_(t, found.row, '_journalist_approved_on', '');
     imaEdSet_(t, found.row, '_designer_approved_on', '');
     var tokens = { journalist: imaEdToken_(), designer: imaEdToken_() };
     imaEdSet_(t, found.row, '_review_token_journalist', tokens.journalist);
     imaEdSet_(t, found.row, '_review_token_designer', tokens.designer);
     imaEdNote_(t, found, now + ' approved by the client (' + values._client_contact_name + ')');
+    imaEdSet_(t, found.row, 'status', 'in_review');
     SpreadsheetApp.flush();
   } finally { lock.releaseLock(); }
 
@@ -505,7 +507,7 @@ function imaEdReview_(t, found, decision, note) {
   lock.waitLock(20000);
   try {
     if (decision === 'approve') {
-      imaEdSet_(t, found.row, '_' + found.role + '_approved_on', now);
+      imaEdSet_(t, found.row, '_' + found.role + '_approved_on', new Date());
       imaEdNote_(t, found, now + ' approved by ' + who);
       var other = found.role === 'journalist' ? 'designer' : 'journalist';
       if (imaEdStr_(imaEdGet_(t, found, '_' + other + '_approved_on'))) {
