@@ -377,8 +377,9 @@ async function flush(): Promise<boolean> {
   keys.forEach((k) => dirty.add(k));
   if (res.error === 'locked') {
     if (res.state) state = res.state;
+    dirty.clear();
     refresh();
-    setSave('Scheda bloccata: modifiche non salvate', 'error');
+    setSave(state.status === 'in_review' ? 'Scheda approvata: in revisione' : 'Scheda non modificabile', 'ok');
   } else {
     setSave('Non salvato: controllate la connessione. Riprovo…', 'error');
     timer = window.setTimeout(() => void flush(), 5000);
@@ -559,7 +560,12 @@ async function approve() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   } else if (res.error === 'incomplete') {
     note('Il foglio dati segnala campi ancora incompleti: ' + (res.problems ?? []).map((p) => fieldLabel(p.split(':')[0])).join(', '));
-  } else note('Approvazione non riuscita: controllate la connessione e riprovate.');
+  } else {
+    // the answer may be lost while the sheet did approve: ask the sheet how the card is now
+    const again = await api.load();
+    if (again.ok && again.state.locked) { state = again.state; setSave('Scheda approvata', 'ok'); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    else note('Approvazione non riuscita: riprovate tra qualche secondo. Se il problema continua scrivete a Forbes Italia.');
+  }
   btn.textContent = 'Approva la scheda';
   refresh();
 }
