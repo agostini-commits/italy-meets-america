@@ -10,7 +10,7 @@ draft / to_client ── il cliente preme «Approva» (conferma) ──▶ in_re
        ▲                                                          │ email a giornalista e grafica, ognuno col suo link
        └──────── uno dei due chiede modifiche (con una nota) ◀────┤ (il cliente riceve la nota e il link)
                                                                   ▼ approvano entrambi
-                                                               approved ──▶ "Publish to site" parte da solo
+                                                               approved ──▶ email al cliente e al commerciale; online con il prossimo "Publish to site"
 ```
 
 Il cuore è `apps-script/Editor.gs`, una Web App dello script del foglio: il sito la chiama con il token del link.

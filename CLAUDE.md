@@ -41,7 +41,7 @@ Handoff for Claude Code. Full documentation in README.md.
   `EDITOR_API_URL` → `VITE_EDITOR_API`). Card on the left (the real `companyCard`, drawn at 1300 px and scaled), form on the
   right, interface in Italian; checks = `validateRow` of the import (`src/editor/preview.ts`, tests). Flow: client approves
   (confirm dialog) → `in_review`, locked, e-mail to journalist and designer (`Lists` journalist_email / designer_email or the
-  row's `_journalist_email` / `_designer_email`), each with a review token → both approve → `approved` + publish dispatch;
+  row's `_journalist_email` / `_designer_email`), each with a review token → both approve → `approved` + e-mail to client and sales person (no automatic publication, AGO 17/12);
   "changes" → `to_client` + e-mail to the client. Uploads to the photo folder as `<id>-<slot>-<date>.<ext>`. `?mock=1`
   (`&empty=1`, `?mock=journalist`) = in-browser backend for tests. Setup: docs/EDITOR-SETUP.md. The service worker does not
   handle `/edit/`; prerender inlines every stylesheet (two pages → shared CSS chunk).
