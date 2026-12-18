@@ -261,16 +261,6 @@ function reviewPanel(): Raw {
         </div>
         <p class="ed-msg" data-review-msg></p>`}
     </div>
-    <div class="ed-team-box ed-client-box">
-      <h3>Scrivi al cliente <span class="ed-muted">il commerciale è in copia · il cliente risponde a voi</span></h3>
-      <textarea id="f-client-msg" rows="4" data-client-msg placeholder="Es. La foto è troppo scura: caricatene una più luminosa. Accorciate la presentazione di due righe."></textarea>
-      <div class="ed-radio">
-        <label><input type="radio" name="reopen" value="1" checked /> <span><b>Riapri la scheda al cliente</b>: fa le modifiche e la riapprova (le approvazioni già date si azzerano)</span></label>
-        <label><input type="radio" name="reopen" value="0" /> <span><b>Solo messaggio</b>: la scheda resta in revisione, le correzioni le fate voi</span></label>
-      </div>
-      <div class="ed-review-actions"><button type="button" class="ed-btn" data-client-msg-go>Invia al cliente</button></div>
-      <p class="ed-msg" data-client-msg-out></p>
-    </div>
     <div class="ed-team-box">
       <h3>Note condivise <span class="ed-muted">giornalista e grafica · il cliente non le vede</span></h3>
       <ol class="ed-notes" data-notes></ol>
@@ -302,34 +292,6 @@ function drawReview() {
         : html`<p class="ed-empty">Nessuna modifica.</p>`}
     </section>`;
   })}`.value;
-}
-
-async function messageClient() {
-  const ta = $<HTMLTextAreaElement>('[data-client-msg]')!;
-  const out = $('[data-client-msg-out]')!;
-  const text = ta.value.trim();
-  if (!text) { out.textContent = 'Scrivete cosa deve correggere il cliente.'; return; }
-  const reopen = $<HTMLInputElement>('input[name="reopen"]:checked')?.value === '1';
-  if (reopen && state.status !== 'in_review' && data.role !== 'admin') { out.textContent = 'La scheda non è in revisione: si può mandare solo il messaggio.'; return; }
-  if (!window.confirm(reopen ? 'Inviare il messaggio e riaprire la scheda al cliente?' : 'Inviare il messaggio al cliente?')) return;
-  const btn = $<HTMLButtonElement>('[data-client-msg-go]')!;
-  btn.disabled = true;
-  out.textContent = 'Invio…';
-  if (dirty.size && !(await flush())) { out.textContent = 'Le modifiche non sono state salvate: riprovate.'; btn.disabled = false; return; }
-  const res = await api.message(text, reopen);
-  btn.disabled = false;
-  if (res.ok) {
-    state = res.state;
-    team = res.review;
-    ta.value = '';
-    out.textContent = reopen ? 'Inviato: la scheda è tornata al cliente.' : 'Messaggio inviato al cliente.';
-    drawReview();
-    refresh();
-  } else {
-    out.textContent = res.error === 'no_client' ? 'Nella scheda manca l’email del referente del cliente.'
-      : res.error === 'not_in_review' ? 'La scheda non è più in revisione: si può mandare solo il messaggio.' : 'Invio non riuscito: riprovate.';
-    if (res.state) { state = res.state; refresh(); }
-  }
 }
 
 async function addTeamNote() {
@@ -425,7 +387,6 @@ function bind() {
 
   $('[data-approve]')?.addEventListener('click', () => void approve());
   $('[data-team-note-go]')?.addEventListener('click', () => void addTeamNote());
-  $('[data-client-msg-go]')?.addEventListener('click', () => void messageClient());
   $('[data-save-now]')?.addEventListener('click', () => void saveNow());
   for (const b of $$('[data-review-go]')) b.addEventListener('click', () => void review(b.dataset.reviewGo as 'approve' | 'changes'));
 

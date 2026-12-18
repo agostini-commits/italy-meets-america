@@ -231,8 +231,3 @@ img { max-width: 100%; height: auto; display: block; }
   .ds-email { display: none; }
 }
 
-/* box "Scrivi al cliente" (AGO 18/12) */
-.ed-client-box { border-color: #0c2b22; }
-.ed-radio { display: grid; gap: 6px; margin: 10px 0 4px; font-size: 13px; }
-.ed-radio label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
-.ed-radio input { margin-top: 3px; }
