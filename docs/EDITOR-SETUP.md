@@ -92,6 +92,13 @@ In ogni scheda giornalista e grafica hanno due box: **Note condivise** (colonna 
 
 Il token Google dura un'ora: se scade mentre si modifica, l'editor apre una scheda per rientrare e poi salva da solo.
 
+## Promemoria ai clienti e recap settimanale (AGO 18/12)
+
+- **Promemoria al cliente** (commerciale in cc), ogni giorno lavorativo alle 10:00, finché il cliente non approva la scheda (stato `draft` / `to_client`): la scheda non è approvata e quindi non passa a redazione e grafica; scadenza Lists → `deadline` (14/01/2027). Frequenza: ogni 7 giorni oltre i 14 giorni dalla scadenza, ogni 4 tra 14 e 8, ogni 2 tra 7 e 4, ogni giorno negli ultimi 3 e il giorno della scadenza; dopo, nulla. Mai sabato, domenica e festivi (24–26 e 31/12, 1 e 6/1), mai nei 3 giorni dopo l'invio del link. Le schede mai inviate dallo script contano da Lists → `reminders_start`. Il testo diventa più urgente avvicinandosi alla scadenza ed elenca i campi mancanti. Ogni invio è in `_internal_notes`, `_reminders_sent`, `_last_reminder_at`.
+- **Recap settimanale** il venerdì alle 16:00 a Lists → `recap_emails` (Agostini, Ravenna, Dalla Paola): schede create, nuove, salvate dal cliente, approvate dal cliente nella settimana, per stato, e l'elenco di quelle non ancora approvate per commerciale.
+- **Al team non arriva altro**: niente email ai revisori quando il cliente approva, niente avviso "nuova scheda" (Lists → `team_emails` = TRUE per riattivarle). Le schede da rivedere sono nella pagina /revisione/ ("Da fare").
+- **Attivazione (una volta)**: in Apps Script scegliere la funzione `imaRemindersSetup` → Esegui (crea i due trigger). `imaRemindersPreview` → Esegui: nel log chi riceverebbe il promemoria oggi, senza inviare nulla. `imaEdWeeklyRecap` → Esegui: manda subito il recap.
+
 ## Uso
 
 - **Nuova azienda**: menu *New company (editor link)* → nome e email del referente → riga in `draft` con il link.

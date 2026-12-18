@@ -56,7 +56,9 @@ var IMA_ED = {
     '_journalist_email', '_designer_email', '_review_token_journalist', '_review_token_designer',
     '_journalist_approved_on', '_designer_approved_on', '_internal_notes', '_updated_at', '_commerciale', '_commerciale_email',
     // AGO 18/12: notes shared by the journalist and the designer, and the log of the changes each one made (JSON)
-    '_review_notes', '_review_log'],
+    '_review_notes', '_review_log',
+    // AGO 18/12: reminders to the client until it approves, weekly recap (imaEdDailyReminders / imaEdWeeklyRecap)
+    '_created_at', '_invited_at', '_client_saved_at', '_reminders_sent', '_last_reminder_at'],
   ROLES: { journalist: 'the journalist', designer: 'the graphic designer', admin: 'the superadmin', viewer: 'a colleague (read only)' },
   // AGO 18/12: reserved page for the reviewers (/revisione/), Google sign-in. Superadmin: every card, every status.
   ADMINS: ['agostini@bfcmedia.com'],
@@ -290,6 +292,7 @@ function imaEdSave_(t, found, fields, manual) {
   lock.waitLock(20000);
   try {
     var refused = imaEdWrite_(t, found, fields);
+    if (found.role === 'client' && found.changed && found.changed.length) imaEdSet_(t, found.row, '_client_saved_at', imaEdNow_());
     if (found.role !== 'client') {
       imaEdLog_(t, found, found.changed);
       imaEdReviewerEdited_(t, found, manual);
@@ -440,6 +443,9 @@ function imaEdApprove_(t, found, fields) {
   } finally { lock.releaseLock(); }
 
   // E-mails outside the lock; a failed e-mail does not undo the approval (it goes in the notes).
+  // AGO 18/12: no e-mail to the team (journalist, designer, superadmin): they see the cards to review on the
+  // reserved page (/revisione/, "Da fare") and get the Friday recap. Lists → team_emails = TRUE switches them on.
+  if (!imaEdTeamEmails_(t.ss)) return { ok: true, state: imaEdFresh_(t, found) };
   ['journalist', 'designer'].forEach(function (role) {
     var to = imaEdStr_(imaEdGet_(t, found, '_' + role + '_email')) || imaEdSetting_(t.ss, role + '_email') || IMA_ED.REVIEWERS[role];
     if (!to) { imaEdNote_(t, found, 'No ' + role + ' e-mail (Lists → ' + role + '_email): review link not sent'); return; }
@@ -501,7 +507,8 @@ function imaEdGeneric_(req) {
     tok = imaEdToken_();
     link = imaEdLink_(ss, tok);
     var row = { id: id, edition: edition, status: 'to_client', country: 'Italy', _edit_token: tok, _editor_link: link,
-      _updated_at: imaEdNow_(), _internal_notes: imaEdNow_() + ' card started from the generic link' };
+      _updated_at: imaEdNow_(), _created_at: imaEdNow_(), _invited_at: imaEdNow_(), _client_saved_at: imaEdNow_(),
+      _internal_notes: imaEdNow_() + ' card started from the generic link' };
     var clean = imaEdClean_(f);
     Object.keys(clean).forEach(function (k) { row[k] = clean[k]; });
     row._client_contact_email = email;
@@ -511,7 +518,7 @@ function imaEdGeneric_(req) {
   } finally { lock.releaseLock(); }
 
   imaEdSendLink_(ss, email, String(f._client_contact_name || ''), name, link, false, imaEdSalesEmail_(ss, String(f._commerciale || '')));
-  var notify = imaEdSetting_(ss, 'editor_notify_email');
+  var notify = imaEdTeamEmails_(ss) ? imaEdSetting_(ss, 'editor_notify_email') : '';
   if (notify) {
     try {
       MailApp.sendEmail({ to: notify, subject: 'Italy meets America – nuova scheda: ' + name,
@@ -840,6 +847,7 @@ function imaEditorNewCompany() {
   row.id = id; row.edition = edition; row.status = 'draft'; row.name = name; row.country = 'Italy';
   row._client_contact_email = b.getResponseText().trim(); row._edit_token = tok; row._editor_link = imaEdLink_(t.ss, tok);
   row._updated_at = imaEdNow_();
+  row._created_at = imaEdNow_();
   var line = t.head.map(function (h) { return h in row ? row[h] : ''; });
   t.sh.appendRow(line);
   imaFormSay_('Row added for ' + name + ' (draft).\n\nEditor link:\n' + row._editor_link +
@@ -878,5 +886,262 @@ function imaEditorSendLink() {
       link, 'Compila la scheda'),
   });
   if (IMA_ED.EDITABLE.indexOf(v('status')) >= 0) t.sh.getRange(r, t.col('status') + 1).setValue('to_client');
+  t.sh.getRange(r, t.col('_invited_at') + 1).setValue(imaEdNow_());
   t.ss.toast('Link sent to ' + to + (cc ? ' (cc ' + cc + ')' : ''), 'Italy meets America', 6);
+}
+
+
+// =====================================================================================================
+// Reminders to the clients and weekly recap (AGO 18/12/2026)
+// =====================================================================================================
+//
+// Every working day at 10:00 (imaEdDailyReminders): every card of the current edition still with the client
+// (draft / to_client) gets a reminder, to the contact person with the sales person in copy: the card is not
+// approved yet, so it does not go to the editorial office and the graphic designers for the check; deadline
+// Lists → deadline (14/01/2027). The reminders get closer as the deadline comes nearer, until the client approves:
+//     more than 14 days left   every 7 days
+//     8–14 days                every 4 days
+//     4–7 days                 every 2 days
+//     last 3 days + deadline   every day          after the deadline: nothing
+// No reminder on Saturday, Sunday and holidays (24–26 and 31 Dec, 1 and 6 Jan), none in the first 3 days after the
+// link was sent. A card never sent counts from Lists → reminders_start.
+// Every Friday at 16:00 (imaEdWeeklyRecap): the recap to Lists → recap_emails (the team: nothing else goes to them).
+// Switch on once: Apps Script → choose the function imaRemindersSetup → Run (it creates the two triggers).
+
+var IMA_REM = {
+  DEADLINE: '14/01/2027',
+  START: '22/12/2026',
+  RECAP_TO: 'agostini@bfcmedia.com, ravenna@bfcmedia.com, dallapaola@bfcmedia.com',
+  HOLIDAYS: ['12-24', '12-25', '12-26', '12-31', '01-01', '01-06', '04-25', '05-01', '06-02', '08-15', '11-01', '12-08'],
+  // the Italian names of the fields the client sees in the editor (src/editor/fields.ts)
+  LABELS: { name: 'Nome commerciale', sector: 'Settore', city: 'City', region: 'Regione', headline: 'Title on the photo',
+    intro: 'Presentation', mission: 'Mission', vision: 'Vision', quote: 'Quote', quote_author: 'Quote – author',
+    who_should_connect: 'Who should connect', what_to_discover: 'What to discover', since: 'Anno di fondazione',
+    signature_1: 'Signature 1', signature_2: 'Signature 2', signature_3: 'Signature 3', what_they_bring: 'What they bring to America',
+    company_legal_name: 'Ragione sociale', address_street: 'Indirizzo', address_city: 'CAP, città e provincia', country: 'Country',
+    email_1: 'Email pubblica', website: 'Sito web', photo: 'Foto', photo_alt: 'Photo description', logo: 'Logo' },
+};
+
+function imaEdTeamEmails_(ss) {
+  return /^(true|si|sì|yes|1)$/i.test(imaEdSetting_(ss, 'team_emails'));
+}
+
+/** Pure: a date from a cell (Date or "dd/MM/yyyy[ HH:mm]"), null when empty or not a date. */
+function imaEdDate_(v) {
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+  var m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2}))?/.exec(String(v || '').trim());
+  if (!m) return null;
+  return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), Number(m[4] || 0), Number(m[5] || 0));
+}
+
+/** Pure: whole days from a to b (calendar days, local midnight). */
+function imaEdDays_(a, b) {
+  var x = new Date(a.getFullYear(), a.getMonth(), a.getDate());
+  var y = new Date(b.getFullYear(), b.getMonth(), b.getDate());
+  return Math.round((y - x) / 86400000);
+}
+
+function imaEdWorkday_(d) {
+  var md = ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  return d.getDay() !== 0 && d.getDay() !== 6 && IMA_REM.HOLIDAYS.indexOf(md) < 0;
+}
+
+/** Pure: days between two reminders, by the days left to the deadline (-1: no more reminders). */
+function imaEdEvery_(left) {
+  if (left < 0) return -1;
+  if (left > 14) return 7;
+  if (left > 7) return 4;
+  if (left > 3) return 2;
+  return 1;
+}
+
+/**
+ * Pure: does this card get a reminder today? card: {status, email, token, invited, created, last}; dates or null.
+ * Returns {send, left, reason}.
+ */
+function imaEdReminderDue_(card, today, deadline, start) {
+  var left = imaEdDays_(today, deadline);
+  if (IMA_ED.EDITABLE.indexOf(card.status) < 0) return { send: false, left: left, reason: 'not with the client' };
+  if (!card.email || !card.token) return { send: false, left: left, reason: 'no contact e-mail or link' };
+  var every = imaEdEvery_(left);
+  if (every < 0) return { send: false, left: left, reason: 'deadline passed' };
+  if (!imaEdWorkday_(today)) return { send: false, left: left, reason: 'not a working day' };
+  var base = card.invited || card.created || start;
+  if (imaEdDays_(base, today) < 3) return { send: false, left: left, reason: 'link sent less than 3 days ago' };
+  if (card.last && imaEdDays_(card.last, today) < every) return { send: false, left: left, reason: 'last reminder ' + imaEdDays_(card.last, today) + ' days ago (every ' + every + ')' };
+  return { send: true, left: left, reason: 'due (every ' + every + ' days)' };
+}
+
+/** Pure: subject and text of a reminder, more urgent as the deadline comes nearer. */
+function imaEdReminderText_(name, left, deadlineText, missing) {
+  var subject, open;
+  if (left === 0) {
+    subject = 'Italy meets America – ' + name + ': oggi è l\'ultimo giorno per approvare la scheda';
+    open = '<b>oggi, ' + deadlineText + ', è l\'ultimo giorno</b> per approvare la scheda di <b>' + imaEdEsc_(name) + '</b> nello yearbook <i>Italy meets America</i> di Forbes Italia.';
+  } else if (left <= 3) {
+    subject = 'Italy meets America – ' + name + ': ' + (left === 1 ? 'manca 1 giorno' : 'mancano ' + left + ' giorni') + ' alla consegna della scheda';
+    open = '<b>' + (left === 1 ? 'manca un solo giorno' : 'mancano solo ' + left + ' giorni') + '</b> alla consegna: la scheda di <b>' + imaEdEsc_(name) + '</b> nello yearbook <i>Italy meets America</i> di Forbes Italia va approvata <b>entro il ' + deadlineText + '</b>.';
+  } else if (left <= 7) {
+    subject = 'Italy meets America – ' + name + ': la scheda va approvata entro il ' + deadlineText;
+    open = 'mancano <b>' + left + ' giorni</b> alla consegna della scheda di <b>' + imaEdEsc_(name) + '</b> nello yearbook <i>Italy meets America</i> di Forbes Italia: va approvata <b>entro il ' + deadlineText + '</b>.';
+  } else {
+    subject = 'Italy meets America – ' + name + ': promemoria, la scheda non è ancora approvata';
+    open = 'vi ricordiamo che la scheda di <b>' + imaEdEsc_(name) + '</b> nello yearbook <i>Italy meets America</i> di Forbes Italia non è ancora stata approvata. La consegna è prevista <b>entro il ' + deadlineText + '</b>.';
+  }
+  var body = open + '<br><br>' +
+    'Finché non premete <b>Approva la scheda</b>, la scheda resta a voi e <b>non viene inoltrata alla nostra redazione e alla grafica per il controllo</b> finale.' +
+    (missing.length
+      ? '<br><br>Mancano ancora ' + (missing.length === 1 ? 'questo campo' : missing.length + ' campi') + ': <b>' + missing.slice(0, 8).map(imaEdEsc_).join(', ') +
+        (missing.length > 8 ? '</b> e altri ' + (missing.length - 8) + '.' : '</b>.')
+      : '<br><br>La scheda risulta completa: controllate l\'anteprima e premete <b>Approva la scheda</b>.') +
+    '<br><br>Dal link qui sotto ritrovate tutto quello che avete già inserito.';
+  return { subject: subject, body: body };
+}
+
+function imaEdMissing_(values) {
+  var seen = {};
+  return imaEdProblems_(values).map(function (p) { return p.split(':')[0]; })
+    .filter(function (k) { if (seen[k]) return false; seen[k] = true; return true; })
+    .map(function (k) { return IMA_REM.LABELS[k] || k; });
+}
+
+function imaEdRemSettings_(ss) {
+  return {
+    deadline: imaEdDate_(imaEdSetting_(ss, 'deadline') || IMA_REM.DEADLINE),
+    start: imaEdDate_(imaEdSetting_(ss, 'reminders_start') || IMA_REM.START),
+    edition: String(imaEdSetting_(ss, 'current_edition') || 2026),
+  };
+}
+
+/** Every working day (trigger): the reminders to the clients. dryRun: only the list, no e-mail, nothing written. */
+function imaEdDailyReminders(dryRun) {
+  dryRun = dryRun === true;
+  var t = imaEdTable_();
+  var cfg = imaEdRemSettings_(t.ss);
+  var today = new Date();
+  var deadlineText = Utilities.formatDate(cfg.deadline, 'Europe/Rome', 'd') + ' ' +
+    ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'][cfg.deadline.getMonth()] +
+    ' ' + cfg.deadline.getFullYear();
+  var data = t.sh.getDataRange().getValues();
+  var out = [];
+  for (var r = 1; r < data.length; r++) {
+    var row = data[r];
+    var g = function (n) { var c = t.col(n); return c < 0 ? '' : row[c]; };
+    if (String(g('edition')) !== cfg.edition || (!g('name') && !g('id'))) continue;
+    var card = {
+      status: imaEdStr_(g('status')), email: imaEdStr_(g('_client_contact_email')).trim(), token: imaEdStr_(g('_edit_token')),
+      invited: imaEdDate_(g('_invited_at')), created: imaEdDate_(g('_created_at')), last: imaEdDate_(g('_last_reminder_at')),
+    };
+    var due = imaEdReminderDue_(card, today, cfg.deadline, cfg.start);
+    var name = imaEdStr_(g('name')) || imaEdStr_(g('id'));
+    out.push(name + ': ' + (due.send ? 'REMINDER' : 'no') + ' – ' + due.reason);
+    if (!due.send || dryRun) continue;
+    var values = {};
+    t.head.forEach(function (h, i) { values[h] = imaEdStr_(row[i]); });
+    var txt = imaEdReminderText_(name, due.left, deadlineText, imaEdMissing_(values));
+    var cc = imaEdStr_(g('_commerciale_email')) || imaEdSalesEmail_(t.ss, imaEdStr_(g('_commerciale')));
+    var found = { row: r + 1, values: row };
+    try {
+      MailApp.sendEmail({
+        to: card.email, cc: cc, subject: txt.subject,
+        htmlBody: imaEdMail_('Gentile ' + imaEdEsc_(imaEdStr_(g('_client_contact_name')) || 'cliente') + ',', txt.body,
+          imaEdLink_(t.ss, card.token), 'Completa e approva la scheda'),
+      });
+      imaEdSet_(t, r + 1, '_last_reminder_at', imaEdNow_());
+      imaEdSet_(t, r + 1, '_reminders_sent', (Number(g('_reminders_sent')) || 0) + 1);
+      imaEdNote_(t, found, imaEdNow_() + ' reminder ' + ((Number(g('_reminders_sent')) || 0) + 1) + ' sent to ' + card.email + (cc ? ' (cc ' + cc + ')' : '') + ', ' + due.left + ' days to the deadline');
+    } catch (err) {
+      imaEdNote_(t, found, imaEdNow_() + ' reminder NOT sent: ' + err.message);
+    }
+  }
+  Logger.log(out.join('\n'));
+  return out;
+}
+
+/** Apps Script editor: which clients would get a reminder today (nothing is sent). */
+function imaRemindersPreview() {
+  imaEdDailyReminders(true);
+}
+
+/** Pure: the numbers of the recap. rows: [{status, created, saved, clientApproved, approvedAll, published}]. */
+function imaEdRecapNumbers_(rows, since) {
+  var n = { total: rows.length, created: 0, saved: 0, clientApprovedWeek: 0, withClient: 0, inReview: 0, approved: 0, published: 0, reminders: 0 };
+  rows.forEach(function (c) {
+    if (c.created && c.created >= since) n.created++;
+    if (c.saved && c.saved >= since) n.saved++;
+    if (c.clientApproved && c.clientApproved >= since) n.clientApprovedWeek++;
+    if (c.lastReminder && c.lastReminder >= since) n.reminders++;
+    if (IMA_ED.EDITABLE.indexOf(c.status) >= 0) n.withClient++;
+    else if (c.status === 'in_review') n.inReview++;
+    else if (c.status === 'approved') n.approved++;
+    else if (c.status === 'published') n.published++;
+  });
+  return n;
+}
+
+/** Every Friday (trigger): the recap of the week to the team (Lists → recap_emails). */
+function imaEdWeeklyRecap() {
+  var t = imaEdTable_();
+  var cfg = imaEdRemSettings_(t.ss);
+  var to = imaEdSetting_(t.ss, 'recap_emails') || IMA_REM.RECAP_TO;
+  var now = new Date();
+  var since = new Date(now.getTime() - 7 * 86400000);
+  var data = t.sh.getDataRange().getValues();
+  var rows = [];
+  for (var r = 1; r < data.length; r++) {
+    var row = data[r];
+    var g = function (n) { var c = t.col(n); return c < 0 ? '' : row[c]; };
+    if (String(g('edition')) !== cfg.edition || (!g('name') && !g('id'))) continue;
+    var values = {};
+    t.head.forEach(function (h, i) { values[h] = imaEdStr_(row[i]); });
+    rows.push({
+      name: imaEdStr_(g('name')) || imaEdStr_(g('id')), status: imaEdStr_(g('status')),
+      created: imaEdDate_(g('_created_at')), saved: imaEdDate_(g('_client_saved_at')),
+      clientApproved: imaEdDate_(g('_client_approved_on')), lastReminder: imaEdDate_(g('_last_reminder_at')),
+      reminders: Number(g('_reminders_sent')) || 0, commerciale: imaEdStr_(g('_commerciale')),
+      email: imaEdStr_(g('_client_contact_email')), missing: imaEdMissing_(values).length,
+    });
+  }
+  var n = imaEdRecapNumbers_(rows, since);
+  var left = imaEdDays_(now, cfg.deadline);
+  var cell = 'padding:6px 10px;border-bottom:1px solid #e5e0d4;text-align:left;font-size:13px';
+  var num = function (label, v, note) {
+    return '<tr><td style="' + cell + '">' + label + '</td><td style="' + cell + ';font-weight:700;font-size:16px">' + v + '</td><td style="' + cell + ';color:#666">' + (note || '') + '</td></tr>';
+  };
+  var waiting = rows.filter(function (c) { return IMA_ED.EDITABLE.indexOf(c.status) >= 0; })
+    .sort(function (a, b) { return (a.commerciale || 'zzz').localeCompare(b.commerciale || 'zzz') || a.name.localeCompare(b.name); });
+  var fmt = function (d) { return d ? Utilities.formatDate(d, 'Europe/Rome', 'dd/MM') : '—'; };
+  var html = '<div style="font:14px/1.5 Arial,sans-serif;color:#141414;max-width:680px">' +
+    '<p style="font:600 11px Arial;letter-spacing:.12em;text-transform:uppercase;color:#8a6414">Forbes Italia · Italy meets America · recap settimanale</p>' +
+    '<p>Situazione al ' + Utilities.formatDate(now, 'Europe/Rome', 'dd/MM/yyyy') + ' · <b>' + (left >= 0 ? left + ' giorni alla consegna' : 'consegna scaduta') + '</b> (' + Utilities.formatDate(cfg.deadline, 'Europe/Rome', 'dd/MM/yyyy') + ')</p>' +
+    '<table style="border-collapse:collapse;width:100%">' +
+    num('Schede create (totale)', n.total) +
+    num('Nuove questa settimana', n.created) +
+    num('Salvate dal cliente questa settimana', n.saved, 'schede su cui il cliente ha lavorato') +
+    num('Approvate dal cliente questa settimana', n.clientApprovedWeek) +
+    num('Ancora dal cliente (non approvate)', n.withClient, n.reminders + ' ricevono il promemoria questa settimana') +
+    num('In revisione (giornalista e grafica)', n.inReview) +
+    num('Approvate da tutti', n.approved) +
+    num('Pubblicate', n.published) +
+    '</table>' +
+    (waiting.length ? '<p style="margin-top:22px"><b>Schede non ancora approvate dal cliente</b> (per commerciale)</p>' +
+      '<table style="border-collapse:collapse;width:100%"><tr>' +
+      ['Azienda', 'Commerciale', 'Campi mancanti', 'Ultimo salvataggio', 'Promemoria'].map(function (h) { return '<th style="' + cell + ';color:#8a6414;font-size:11px;text-transform:uppercase">' + h + '</th>'; }).join('') + '</tr>' +
+      waiting.map(function (c) {
+        return '<tr><td style="' + cell + '">' + imaEdEsc_(c.name) + (c.email ? '' : ' <span style="color:#b3261e">(senza referente)</span>') + '</td><td style="' + cell + '">' + imaEdEsc_(c.commerciale || '—') + '</td><td style="' + cell + '">' + c.missing +
+          '</td><td style="' + cell + '">' + fmt(c.saved) + '</td><td style="' + cell + '">' + c.reminders + '</td></tr>';
+      }).join('') + '</table>' : '') +
+    '<p style="margin-top:22px"><a href="https://italy-meets-america.netlify.app/revisione/" style="color:#0c2b22;font-weight:600">Apri la pagina delle schede</a></p></div>';
+  MailApp.sendEmail({ to: to, subject: 'Italy meets America – recap settimanale: ' + n.total + ' schede, ' + n.withClient + ' da approvare dal cliente', htmlBody: html });
+  return n;
+}
+
+/** Run once from the Apps Script editor: the daily reminder (10:00) and the Friday recap (16:00). */
+function imaRemindersSetup() {
+  ScriptApp.getProjectTriggers().forEach(function (tr) {
+    if (['imaEdDailyReminders', 'imaEdWeeklyRecap'].indexOf(tr.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(tr);
+  });
+  ScriptApp.newTrigger('imaEdDailyReminders').timeBased().everyDays(1).atHour(10).inTimezone('Europe/Rome').create();
+  ScriptApp.newTrigger('imaEdWeeklyRecap').timeBased().onWeekDay(ScriptApp.WeekDay.FRIDAY).atHour(16).inTimezone('Europe/Rome').create();
+  Logger.log('Triggers created. Today: \n' + imaEdDailyReminders(true).join('\n'));
 }
