@@ -47,7 +47,7 @@ export interface Api {
   /** generic link: the first save creates the row; from then on the api uses the new token */
   create(invite: string, fields: Record<string, string>): Promise<{ ok: true; k: string; id: string; link: string } | Fail>;
   load(): Promise<Loaded | Fail>;
-  save(fields: Record<string, string>): Promise<{ ok: true; saved_at: string } | Fail>;
+  save(fields: Record<string, string>, manual?: boolean): Promise<{ ok: true; saved_at: string; state?: State } | Fail>;
   upload(slot: Slot, file: File): Promise<{ ok: true; file: string } | Fail>;
   image(slot: Slot): Promise<{ ok: true; file: string; url: string; width?: number; height?: number; missing?: boolean } | Fail>;
   place(link: string): Promise<{ ok: true; fields: Record<string, string>; note?: string } | Fail>;
@@ -77,7 +77,7 @@ export function remoteApi(token: string): Api {
       return res;
     },
     load: () => call({ action: 'load' }),
-    save: (fields) => call({ action: 'save', fields }),
+    save: (fields, manual) => call({ action: 'save', fields, manual: !!manual }),
     upload: async (slot, file) => call({ action: 'upload', slot, mime: file.type, name: file.name, data: await toBase64(file) }),
     image: (slot) => call({ action: 'image', slot }),
     place: (link) => call({ action: 'place', link }),
@@ -111,7 +111,7 @@ export function mockApi(role: Role, empty: boolean): Api {
     _client_contact_name: 'Mario Rossi', _client_contact_email: 'mario.rossi@bellavista.it',
   };
   const fields: Record<string, string> = empty ? { country: 'Italy' } : { ...sample };
-  const state: State = { status: role === 'client' ? 'to_client' : 'in_review', locked: role !== 'client', client_approved_on: role === 'client' ? '' : '16/12/2026 12:40', journalist_approved_on: '', designer_approved_on: '' };
+  const state: State = { status: role === 'client' ? 'to_client' : 'in_review', locked: false, client_approved_on: role === 'client' ? '' : '16/12/2026 12:40', journalist_approved_on: '', designer_approved_on: '' };
   const wait = <T>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), 250));
   return {
     start: () => wait({ ok: true, edition: 2026, lists: { sectors: ['Food & Beverage', 'Wine & Spirits', 'Fashion & Luxury', 'Hospitality & Travel'], regions: ['Campania', 'Lazio', 'Lombardy', 'Piedmont'], sales: ['Mario Bianchi', 'Laura Verdi'] } }),

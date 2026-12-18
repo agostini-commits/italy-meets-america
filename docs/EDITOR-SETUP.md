@@ -71,7 +71,7 @@ Prova: `/edit/?mock=new`.
 Scheda **Lists**, colonne **H** `commerciale` (nome e cognome) e **I** `commerciale_email`: i commerciali Forbes Italia
 (dal CRM). Nel modulo il cliente sceglie il suo commerciale (sezione Referente, obbligatorio); lo script scrive l'email in
 `_commerciale_email` della riga e la mette **in copia** di tutte le email al cliente (link personale, link generico,
-richiesta di modifiche). Le revisioni vanno sempre a ravenna@bfcmedia.com (giornalista) e grafica@bfcmedia.com (grafica).
+richiesta di modifiche). Le revisioni vanno sempre a ravenna@bfcmedia.com (giornalista) e dallapaola@bfcmedia.com (grafica). Dal 18/12 entrambi possono modificare la scheda in revisione (Salva le modifiche); ogni modifica azzera le approvazioni già date. Il cliente la vede sempre, in sola lettura.
 
 ## Uso
 
