@@ -73,6 +73,25 @@ Scheda **Lists**, colonne **H** `commerciale` (nome e cognome) e **I** `commerci
 `_commerciale_email` della riga e la mette **in copia** di tutte le email al cliente (link personale, link generico,
 richiesta di modifiche). Le revisioni vanno sempre a ravenna@bfcmedia.com (giornalista) e dallapaola@bfcmedia.com (grafica). Dal 18/12 entrambi possono modificare la scheda in revisione (Salva le modifiche); ogni modifica azzera le approvazioni già date. Il cliente la vede sempre, in sola lettura.
 
+## Pagina riservata ai revisori (AGO 18/12)
+
+https://italy-meets-america.netlify.app/revisione/ — accesso con Google, solo account **@bfcmedia.com**:
+
+| Account | Cosa può fare |
+|---|---|
+| ravenna@bfcmedia.com (giornalista), dallapaola@bfcmedia.com (grafica) | vede tutte le schede; modifica e approva quelle approvate dal cliente (in revisione); note condivise e registro modifiche |
+| agostini@bfcmedia.com (superadmin; altri in Lists → `admin_email`) | modifica ogni scheda in qualsiasi stato; vede note e registro (non approva al posto dei revisori) |
+| ogni altro @bfcmedia.com | sola lettura: elenco, stato e scheda; **niente** note, registro modifiche, salvataggi |
+
+In ogni scheda giornalista e grafica hanno due box: **Note condivise** (colonna `_review_notes`) e **Modifiche fatte**, campo per campo prima → dopo, divise per persona (colonna `_review_log`; le modifiche della stessa persona entro 30 minuti finiscono in una sola voce). Il cliente non li vede mai.
+
+**Attivazione (una volta).** Serve un "ID client OAuth" Google:
+1. https://console.cloud.google.com → un progetto (anche nuovo, es. "Italy meets America") → **API e servizi → Schermata consenso OAuth**: tipo **Interno** (solo bfcmedia.com), nome app "Italy meets America – revisione", email di supporto.
+2. **API e servizi → Credenziali → Crea credenziali → ID client OAuth** → tipo **Applicazione web** → *Origini JavaScript autorizzate*: `https://italy-meets-america.netlify.app` (e `https://proof--italy-meets-america.netlify.app`). Nessun URI di reindirizzamento.
+3. Copiare l'ID client (`….apps.googleusercontent.com`) nel foglio, tab **Lists**: colonna E `google_client_id`, colonna F l'ID.
+
+Il token Google dura un'ora: se scade mentre si modifica, l'editor apre una scheda per rientrare e poi salva da solo.
+
 ## Uso
 
 - **Nuova azienda**: menu *New company (editor link)* → nome e email del referente → riga in `draft` con il link.
