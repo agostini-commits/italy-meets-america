@@ -61,6 +61,8 @@ export interface Api {
   review(decision: 'approve' | 'changes', note: string): Promise<{ ok: true; state: State; approved: boolean } | Fail>;
   /** journalist and designer: a note in their shared box */
   note(text: string): Promise<{ ok: true; review: Review } | Fail>;
+  /** box "Scrivi al cliente": an e-mail to the client (sales person in copy); reopen: the card goes back to the client */
+  message(text: string, reopen: boolean): Promise<{ ok: true; state: State; review: Review } | Fail>;
 }
 
 const ENDPOINT = (import.meta.env.VITE_EDITOR_API as string | undefined) ?? '';
@@ -117,6 +119,7 @@ export function remoteApi(token: string | { g: () => string; card: string; editi
     approve: (fields) => call({ action: 'approve', fields }),
     review: (decision, note) => call({ action: 'review', decision, note }),
     note: (text) => call({ action: 'note', text }),
+    message: (text, reopen) => call({ action: 'message', text, reopen }),
   };
 }
 
@@ -194,6 +197,12 @@ export function mockApi(role: Role, empty: boolean): Api {
       if (role === 'client') return wait({ ok: false, error: 'locked' } as Fail);
       review.notes.push({ at: now(), role, text });
       return wait({ ok: true, review: copy()! });
+    },
+    message: (text, reopen) => {
+      if (role === 'client' || role === 'viewer') return wait({ ok: false, error: 'locked' } as Fail);
+      if (reopen) Object.assign(state, { status: 'to_client', locked: role !== 'admin', client_approved_on: '', journalist_approved_on: '', designer_approved_on: '' });
+      review.notes.push({ at: now(), role, text: (reopen ? '✉ Al cliente, scheda riaperta: ' : '✉ Al cliente: ') + text });
+      return wait({ ok: true, state: { ...state }, review: copy()! });
     },
   };
 }

@@ -126,6 +126,7 @@ function imaEditorHandle_(req) {
     case 'approve': return imaEdApprove_(t, found, req.fields || {});
     case 'review': return imaEdReview_(t, found, String(req.decision || ''), String(req.note || ''));
     case 'note': return imaEdAddNote_(t, found, String(req.text || ''));
+    case 'message': return imaEdMessage_(t, found, String(req.text || ''), !!req.reopen);
     default: return { ok: false, error: 'bad_request' };
   }
 }
@@ -559,8 +560,59 @@ function imaEditorGenericLink() {
 }
 
 /** Journalist or designer: approve, or ask the client for changes (the card opens again). */
-function imaEdReview_(t, found, decision, note) {
-  if (found.role !== 'journalist' && found.role !== 'designer') return { ok: false, error: 'locked' };
+/** "18 gennaio 2027": Lists → corrections_deadline (AGO 18/12: corrections of material errors only, until then). */
+function imaEdCorrectionsDate_(ss) {
+  var d = imaEdDate_(imaEdSetting_(ss, 'corrections_deadline') || '18/01/2027');
+  if (!d) return '18 gennaio 2027';
+  return d.getDate() + ' ' + ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre',
+    'novembre', 'dicembre'][d.getMonth()] + ' ' + d.getFullYear();
+}
+
+/**
+ * Box "Scrivi al cliente" (AGO 18/12): the journalist, the designer (or the superadmin) writes to the client, sales person in
+ * copy, replies to the one who wrote. reopen: the card goes back to the client for the changes (as "changes" before);
+ * otherwise only the message, the card stays in review. The message goes in the shared notes too.
+ */
+function imaEdMessage_(t, found, text, reopen) {
+  if (['journalist', 'designer', 'admin'].indexOf(found.role) < 0) return { ok: false, error: 'locked' };
+  text = String(text || '').replace(/\r\n/g, '\n').trim().slice(0, 3000);
+  if (!text) return { ok: false, error: 'bad_request' };
+  var to = imaEdStr_(imaEdGet_(t, found, '_client_contact_email'));
+  if (!to) return { ok: false, error: 'no_client' };
+  if (reopen) {
+    var res = imaEdReview_(t, found, 'changes', text, true);
+    if (!res.ok) return res;
+  }
+  var who = { journalist: 'la redazione', designer: 'la grafica', admin: 'la redazione' }[found.role];
+  var from = found.email || IMA_ED.REVIEWERS[found.role] || '';
+  var name = imaEdStr_(imaEdGet_(t, found, 'name'));
+  var html = imaEdMail_('Gentile ' + imaEdEsc_(imaEdStr_(imaEdGet_(t, found, '_client_contact_name')) || 'cliente') + ',',
+    (reopen ? who.charAt(0).toUpperCase() + who.slice(1) + ' di Forbes Italia ha riaperto la scheda di <b>' + imaEdEsc_(name) + '</b> e vi chiede queste modifiche:'
+      : who.charAt(0).toUpperCase() + who.slice(1) + ' di Forbes Italia vi scrive sulla scheda di <b>' + imaEdEsc_(name) + '</b>:') +
+    '<br><br><div style="border-left:3px solid #8a6414;padding:4px 0 4px 12px;white-space:pre-wrap">' + imaEdEsc_(text) + '</div><br>' +
+    (reopen ? 'Potete correggerla dallo stesso link e approvarla di nuovo: tornerà a noi per il controllo finale.'
+      : 'Per rispondere basta rispondere a questa email.'),
+    imaEdLink_(t.ss, imaEdStr_(imaEdGet_(t, found, '_edit_token'))), reopen ? 'Apri e correggi la scheda' : 'Vedi la scheda');
+  try {
+    var mail = { to: to, cc: imaEdCc_(t, found), subject: 'Italy meets America – ' + name + ': ' + (reopen ? 'modifiche richieste alla scheda' : 'un messaggio sulla vostra scheda'), htmlBody: html };
+    if (from) mail.replyTo = from;
+    MailApp.sendEmail(mail);
+  } catch (err) { return { ok: false, error: 'mail', message: err.message }; }
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    found.values = t.sh.getRange(found.row, 1, 1, t.head.length).getValues()[0];
+    var notes = imaEdJson_(t, found, '_review_notes');
+    notes.push({ at: imaEdNow_(), role: found.role, text: (reopen ? '✉ Al cliente, scheda riaperta: ' : '✉ Al cliente: ') + text });
+    imaEdPutJson_(t, found, '_review_notes', notes);
+    imaEdNote_(t, found, imaEdNow_() + ' message to the client from ' + IMA_ED.ROLES[found.role] + (reopen ? ' (card reopened)' : ''));
+  } finally { lock.releaseLock(); }
+  return { ok: true, state: imaEdFresh_(t, found), review: imaEdReviewData_(t, found) };
+}
+
+function imaEdReview_(t, found, decision, note, silent) {
+  // the superadmin can reopen a card for the client (box "Scrivi al cliente"), never approve for the reviewers
+  if (found.role !== 'journalist' && found.role !== 'designer' && !(found.role === 'admin' && decision === 'changes')) return { ok: false, error: 'locked' };
   if (decision !== 'approve' && decision !== 'changes') return { ok: false, error: 'bad_request' };
   var status = imaEdStr_(imaEdGet_(t, found, 'status'));
   if (status !== 'in_review') return { ok: false, error: 'not_in_review', state: imaEdState_(t, found) };
@@ -589,7 +641,7 @@ function imaEdReview_(t, found, decision, note) {
     SpreadsheetApp.flush();
   } finally { lock.releaseLock(); }
 
-  if (decision === 'changes') {
+  if (decision === 'changes' && !silent) {
     var to = imaEdStr_(imaEdGet_(t, found, '_client_contact_email'));
     if (to) {
       try {
@@ -616,12 +668,14 @@ function imaEdReview_(t, found, decision, note) {
         MailApp.sendEmail({
           to: client || cc,
           cc: client ? cc : '',
-          subject: 'Italy meets America – ' + name + ': la scheda è approvata',
+          subject: 'Italy meets America – ' + name + ': la scheda definitiva',
           htmlBody: imaEdMail_('Gentile ' + imaEdEsc_(imaEdStr_(imaEdGet_(t, found, '_client_contact_name')) || 'cliente') + ',',
             'la scheda di <b>' + imaEdEsc_(name) + '</b> per lo yearbook <i>Italy meets America</i> di Forbes Italia è stata ' +
-            'approvata dalla nostra redazione e dalla grafica. È pronta per la pubblicazione: vi avviseremo quando sarà online.<br><br>' +
-            'Dal link qui sotto potete rivederla in qualsiasi momento (non è più modificabile).',
-            imaEdLink_(t.ss, imaEdStr_(imaEdGet_(t, found, '_edit_token'))), 'Vedi la scheda'),
+            'approvata dalla nostra redazione e dalla grafica: dal link qui sotto trovate la <b>scheda definitiva</b>, così come sarà pubblicata.<br><br>' +
+            'Avete tempo <b>fino al ' + imaEdCorrectionsDate_(t.ss) + '</b> per segnalarci eventuali <b>correzioni di errori materiali</b> ' +
+            '(refusi, dati, nomi, indirizzi o contatti sbagliati) rispondendo a questa email. Non sono più possibili modifiche ai contenuti, ai testi o alle immagini.<br><br>' +
+            'Vi avviseremo quando lo yearbook sarà online.',
+            imaEdLink_(t.ss, imaEdStr_(imaEdGet_(t, found, '_edit_token'))), 'Vedi la scheda definitiva'),
         });
         imaEdNote_(t, found, now + ' approval e-mail sent to ' + [client, cc].filter(String).join(', '));
       } catch (err) { imaEdNote_(t, found, now + ' approval e-mail NOT sent: ' + err.message); }

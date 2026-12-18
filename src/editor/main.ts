@@ -256,13 +256,20 @@ function reviewPanel(): Raw {
           <p>Quando giornalista e grafica approvano entrambi, il cliente e il suo commerciale ricevono un’email di conferma.</p>`}
       <ul class="ed-approvals" data-approvals></ul>
       ${admin ? '' : html`
-        <label for="f-note" class="ed-label">Note per il cliente (se chiedete modifiche)</label>
-        <textarea id="f-note" rows="3" data-note placeholder="Es. Accorciare la presentazione, la foto è troppo scura…"></textarea>
         <div class="ed-review-actions">
-          <button type="button" class="ed-btn" data-review-go="changes">Chiedi modifiche al cliente</button>
-          <button type="button" class="ed-btn ed-btn-primary" data-review-go="approve">Approva</button>
+          <button type="button" class="ed-btn ed-btn-primary" data-review-go="approve">Approva la scheda</button>
         </div>
         <p class="ed-msg" data-review-msg></p>`}
+    </div>
+    <div class="ed-team-box ed-client-box">
+      <h3>Scrivi al cliente <span class="ed-muted">il commerciale è in copia · il cliente risponde a voi</span></h3>
+      <textarea id="f-client-msg" rows="4" data-client-msg placeholder="Es. La foto è troppo scura: caricatene una più luminosa. Accorciate la presentazione di due righe."></textarea>
+      <div class="ed-radio">
+        <label><input type="radio" name="reopen" value="1" checked /> <span><b>Riapri la scheda al cliente</b>: fa le modifiche e la riapprova (le approvazioni già date si azzerano)</span></label>
+        <label><input type="radio" name="reopen" value="0" /> <span><b>Solo messaggio</b>: la scheda resta in revisione, le correzioni le fate voi</span></label>
+      </div>
+      <div class="ed-review-actions"><button type="button" class="ed-btn" data-client-msg-go>Invia al cliente</button></div>
+      <p class="ed-msg" data-client-msg-out></p>
     </div>
     <div class="ed-team-box">
       <h3>Note condivise <span class="ed-muted">giornalista e grafica · il cliente non le vede</span></h3>
@@ -295,6 +302,34 @@ function drawReview() {
         : html`<p class="ed-empty">Nessuna modifica.</p>`}
     </section>`;
   })}`.value;
+}
+
+async function messageClient() {
+  const ta = $<HTMLTextAreaElement>('[data-client-msg]')!;
+  const out = $('[data-client-msg-out]')!;
+  const text = ta.value.trim();
+  if (!text) { out.textContent = 'Scrivete cosa deve correggere il cliente.'; return; }
+  const reopen = $<HTMLInputElement>('input[name="reopen"]:checked')?.value === '1';
+  if (reopen && state.status !== 'in_review' && data.role !== 'admin') { out.textContent = 'La scheda non è in revisione: si può mandare solo il messaggio.'; return; }
+  if (!window.confirm(reopen ? 'Inviare il messaggio e riaprire la scheda al cliente?' : 'Inviare il messaggio al cliente?')) return;
+  const btn = $<HTMLButtonElement>('[data-client-msg-go]')!;
+  btn.disabled = true;
+  out.textContent = 'Invio…';
+  if (dirty.size && !(await flush())) { out.textContent = 'Le modifiche non sono state salvate: riprovate.'; btn.disabled = false; return; }
+  const res = await api.message(text, reopen);
+  btn.disabled = false;
+  if (res.ok) {
+    state = res.state;
+    team = res.review;
+    ta.value = '';
+    out.textContent = reopen ? 'Inviato: la scheda è tornata al cliente.' : 'Messaggio inviato al cliente.';
+    drawReview();
+    refresh();
+  } else {
+    out.textContent = res.error === 'no_client' ? 'Nella scheda manca l’email del referente del cliente.'
+      : res.error === 'not_in_review' ? 'La scheda non è più in revisione: si può mandare solo il messaggio.' : 'Invio non riuscito: riprovate.';
+    if (res.state) { state = res.state; refresh(); }
+  }
 }
 
 async function addTeamNote() {
@@ -390,6 +425,7 @@ function bind() {
 
   $('[data-approve]')?.addEventListener('click', () => void approve());
   $('[data-team-note-go]')?.addEventListener('click', () => void addTeamNote());
+  $('[data-client-msg-go]')?.addEventListener('click', () => void messageClient());
   $('[data-save-now]')?.addEventListener('click', () => void saveNow());
   for (const b of $$('[data-review-go]')) b.addEventListener('click', () => void review(b.dataset.reviewGo as 'approve' | 'changes'));
 
@@ -672,8 +708,7 @@ async function approve() {
 
 async function review(decision: 'approve' | 'changes') {
   const msg = $('[data-review-msg]')!;
-  const noteText = $<HTMLTextAreaElement>('[data-note]')!.value.trim();
-  if (decision === 'changes' && !noteText) { msg.textContent = 'Scrivete nelle note cosa deve correggere il cliente.'; return; }
+  const noteText = '';
   for (const b of $$<HTMLButtonElement>('[data-review-go]')) b.disabled = true;
   msg.textContent = 'Invio…';
   if (dirty.size && !(await flush())) { msg.textContent = 'Le modifiche non sono state salvate: riprovate.'; refresh(); return; }
@@ -874,7 +909,7 @@ function banner(): Raw {
   if (data.role === 'client' && state.locked) {
     return html`<div class="ed-banner is-done"><b>Scheda approvata${state.client_approved_on ? ` il ${state.client_approved_on}` : ''}.</b>
       ${state.status === 'in_review' ? 'È in revisione da parte della redazione e della grafica di Forbes Italia: non è più modificabile. Vi scriveremo se serviranno correzioni.'
-        : 'È stata approvata da Forbes Italia e sarà pubblicata nello yearbook.'}</div>`;
+        : 'Questa è la scheda definitiva, approvata da Forbes Italia: così sarà pubblicata nello yearbook. Fino al 18 gennaio potete segnalarci correzioni di errori materiali (refusi, dati o contatti sbagliati) rispondendo all’email di conferma.'}</div>`;
   }
   if (data.role === 'client' && created) {
     return html`<div class="ed-banner is-done"><b>Scheda creata e salvata.</b> Il vostro link personale è stato inviato a <b>${created.email}</b>: conservatelo per tornare a completarla quando volete.
