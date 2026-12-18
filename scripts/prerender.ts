@@ -139,7 +139,7 @@ async function main() {
     join(DIST, 'sitemap.xml'),
     `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${esc(u)}</loc></url>`).join('\n')}\n</urlset>\n`,
   );
-  await writeFile(join(DIST, 'robots.txt'), PROOF ? 'User-agent: *\nDisallow: /\n' : `User-agent: *\nAllow: /\nDisallow: /edit/\nSitemap: ${SITE}/sitemap.xml\n`);
+  await writeFile(join(DIST, 'robots.txt'), PROOF ? 'User-agent: *\nDisallow: /\n' : `User-agent: *\nAllow: /\nDisallow: /edit/\nDisallow: /revisione/\nSitemap: ${SITE}/sitemap.xml\n`);
   console.log(`✔ Prerender: ${count} card pages with Open Graph, site ${SITE}`);
 }
 

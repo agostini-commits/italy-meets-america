@@ -54,8 +54,15 @@ var IMA_ED = {
   // Internal columns the editor needs: added at the end of "Companies" when missing (never imported: "_").
   COLUMNS: ['_client_contact_name', '_client_contact_email', '_client_approved_on', '_edit_token', '_editor_link',
     '_journalist_email', '_designer_email', '_review_token_journalist', '_review_token_designer',
-    '_journalist_approved_on', '_designer_approved_on', '_internal_notes', '_updated_at', '_commerciale', '_commerciale_email'],
-  ROLES: { journalist: 'the journalist', designer: 'the graphic designer' },
+    '_journalist_approved_on', '_designer_approved_on', '_internal_notes', '_updated_at', '_commerciale', '_commerciale_email',
+    // AGO 18/12: notes shared by the journalist and the designer, and the log of the changes each one made (JSON)
+    '_review_notes', '_review_log'],
+  ROLES: { journalist: 'the journalist', designer: 'the graphic designer', admin: 'the superadmin', viewer: 'a colleague (read only)' },
+  // AGO 18/12: reserved page for the reviewers (/revisione/), Google sign-in. Superadmin: every card, every status.
+  ADMINS: ['agostini@bfcmedia.com'],
+  // AGO 18/12: every other @bfcmedia.com account signs in read only (internal use): cards and status, never
+  // the notes and the changes of the reviewers, never a change.
+  VIEWER_DOMAIN: 'bfcmedia.com',
   // AGO 16/12: always these two (also in Lists journalist_email / designer_email)
   REVIEWERS: { journalist: 'ravenna@bfcmedia.com', designer: 'dallapaola@bfcmedia.com' },
   // Same limits as src/schema.ts (LIMITS)
@@ -88,11 +95,25 @@ function imaJson_(obj) {
 
 function imaEditorHandle_(req) {
   if (req.action === 'start' || req.action === 'create') return imaEdGeneric_(req);
-  var k = String(req.k || '');
-  if (!/^[A-Za-z0-9]{24,}$/.test(k)) return { ok: false, error: 'link' };
-  var t = imaEdTable_();
-  var found = imaEdFind_(t, k);
-  if (!found) return { ok: false, error: 'link' };
+  if (req.action === 'config') return { ok: true, google_client_id: imaEdSetting_(imaEdSs_(), 'google_client_id') };
+  var t, found;
+  if (req.g) {
+    // Reserved page (AGO 18/12): Google sign-in of the journalist, the designer or the superadmin.
+    var who = imaEdGoogle_(String(req.g));
+    if (!who.ok) return who;
+    t = imaEdTable_();
+    if (req.action === 'dash') return imaEdDash_(t, who);
+    found = imaEdFindCard_(t, String(req.card || ''), String(req.edition || ''));
+    if (!found) return { ok: false, error: 'link' };
+    found.role = who.role;
+    found.email = who.email;
+  } else {
+    var k = String(req.k || '');
+    if (!/^[A-Za-z0-9]{24,}$/.test(k)) return { ok: false, error: 'link' };
+    t = imaEdTable_();
+    found = imaEdFind_(t, k);
+    if (!found) return { ok: false, error: 'link' };
+  }
 
   switch (req.action) {
     case 'load': return imaEdLoad_(t, found);
@@ -102,6 +123,7 @@ function imaEditorHandle_(req) {
     case 'place': return imaEdPlace_(t, found, String(req.link || ''));
     case 'approve': return imaEdApprove_(t, found, req.fields || {});
     case 'review': return imaEdReview_(t, found, String(req.decision || ''), String(req.note || ''));
+    case 'note': return imaEdAddNote_(t, found, String(req.text || ''));
     default: return { ok: false, error: 'bad_request' };
   }
 }
@@ -203,7 +225,9 @@ function imaEdState_(t, found) {
     status: status,
     // AGO 18/12: after the client's approval the journalist and the designer can edit the card (in_review);
     // the client keeps seeing it, read only.
-    locked: found.role === 'client' ? IMA_ED.EDITABLE.indexOf(status) < 0 : status !== 'in_review',
+    // The superadmin can edit every card at any time.
+    locked: found.role === 'client' ? IMA_ED.EDITABLE.indexOf(status) < 0 : found.role === 'admin' ? false
+      : found.role === 'viewer' ? true : status !== 'in_review',
     client_approved_on: imaEdStr_(imaEdGet_(t, found, '_client_approved_on')),
     journalist_approved_on: imaEdStr_(imaEdGet_(t, found, '_journalist_approved_on')),
     designer_approved_on: imaEdStr_(imaEdGet_(t, found, '_designer_approved_on')),
@@ -222,6 +246,7 @@ function imaEdLoad_(t, found) {
     fields: fields,
     state: imaEdState_(t, found),
     lists: imaEdLists_(t.ss),
+    review: imaEdReviewData_(t, found),
   };
 }
 
@@ -241,13 +266,16 @@ function imaEdClean_(fields) {
 function imaEdWrite_(t, found, fields) {
   var clean = imaEdClean_(fields);
   var refused = [];
+  var changed = [];
   Object.keys(clean).forEach(function (f) {
     var c = t.col(f);
     if (c < 0) return;
-    if (String(found.values[c]) === clean[f]) return;
-    try { t.sh.getRange(found.row, c + 1).setValue(clean[f]); found.values[c] = clean[f]; }
+    var before = imaEdStr_(found.values[c]);
+    if (before === clean[f]) return;
+    try { t.sh.getRange(found.row, c + 1).setValue(clean[f]); found.values[c] = clean[f]; changed.push({ f: f, from: before, to: clean[f] }); }
     catch (err) { refused.push(f); } // e.g. a value outside a drop-down list
   });
+  found.changed = changed;
   if ('_commerciale' in clean) imaEdSet_(t, found.row, '_commerciale_email', imaEdSalesEmail_(t.ss, clean._commerciale));
   // The id follows the name until the card is approved the first time.
   if (!imaEdStr_(imaEdGet_(t, found, 'id')) && clean.name) imaEdSet_(t, found.row, 'id', imaSlug_(clean.name));
@@ -262,8 +290,11 @@ function imaEdSave_(t, found, fields, manual) {
   lock.waitLock(20000);
   try {
     var refused = imaEdWrite_(t, found, fields);
-    if (found.role !== 'client') imaEdReviewerEdited_(t, found, manual);
-    return { ok: true, saved_at: imaEdNow_(), refused: refused, state: imaEdFresh_(t, found) };
+    if (found.role !== 'client') {
+      imaEdLog_(t, found, found.changed);
+      imaEdReviewerEdited_(t, found, manual);
+    }
+    return { ok: true, saved_at: imaEdNow_(), refused: refused, state: imaEdFresh_(t, found), review: imaEdReviewData_(t, found) };
   } finally { lock.releaseLock(); }
 }
 
@@ -310,14 +341,17 @@ function imaEdUpload_(t, found, req) {
     var old = imaEdStr_(imaEdGet_(t, found, slot));
     imaEdSet_(t, found.row, slot, name);
     imaEdSet_(t, found.row, '_updated_at', imaEdNow_());
-    if (found.role !== 'client') imaEdReviewerEdited_(t, found, true);
+    if (found.role !== 'client') {
+      imaEdLog_(t, found, [{ f: slot, from: old, to: name }]);
+      imaEdReviewerEdited_(t, found, true);
+    }
     // the previous file goes to the bin only if the editor made it (same company, same slot)
     if (old && old !== name && old.indexOf(id + '-' + slot.replace('_', '') + '-') === 0) {
       var prev = imaFindFile_(folder, old);
       if (prev) prev.setTrashed(true);
     }
   } finally { lock.releaseLock(); }
-  return { ok: true, file: name, file_id: file.getId() };
+  return { ok: true, file: name, file_id: file.getId(), review: imaEdReviewData_(t, found) };
 }
 
 /**
@@ -417,7 +451,8 @@ function imaEdApprove_(t, found, fields) {
           '<b>' + imaEdEsc_(values.name) + '</b> ha approvato la sua scheda dello yearbook Italy meets America.<br>' +
           'Ti chiediamo la revisione come ' + (role === 'journalist' ? '<b>giornalista</b>' : '<b>grafica</b>') +
           '. Potete correggere testi e immagini direttamente nella scheda e salvare (ogni modifica azzera le approvazioni già date, che vanno ridate). ' +
-          'Quando approvate entrambi, il cliente e il suo commerciale ricevono un\'email di conferma e la scheda andrà online con la prossima pubblicazione.',
+          'Quando approvate entrambi, il cliente e il suo commerciale ricevono un\'email di conferma e la scheda andrà online con la prossima pubblicazione.<br><br>' +
+          'Tutte le schede, con le note condivise e le modifiche di ciascuno: <a href="https://italy-meets-america.netlify.app/revisione/">pagina riservata ai revisori</a> (accesso con Google).',
           imaEdLink_(t.ss, tokens[role]), 'Apri la scheda da rivedere'),
       });
     } catch (err) { imaEdNote_(t, found, 'Review e-mail to ' + to + ' not sent: ' + err.message); }
@@ -518,7 +553,7 @@ function imaEditorGenericLink() {
 
 /** Journalist or designer: approve, or ask the client for changes (the card opens again). */
 function imaEdReview_(t, found, decision, note) {
-  if (found.role === 'client') return { ok: false, error: 'locked' };
+  if (found.role !== 'journalist' && found.role !== 'designer') return { ok: false, error: 'locked' };
   if (decision !== 'approve' && decision !== 'changes') return { ok: false, error: 'bad_request' };
   var status = imaEdStr_(imaEdGet_(t, found, 'status'));
   if (status !== 'in_review') return { ok: false, error: 'not_in_review', state: imaEdState_(t, found) };
@@ -586,6 +621,156 @@ function imaEdReview_(t, found, decision, note) {
     }
   }
   return { ok: true, approved: approved, state: imaEdFresh_(t, found) };
+}
+
+// --- shared notes and change log of the reviewers (AGO 18/12) -------------------------------------
+// Only the journalist and the designer see them (never the client). Both in JSON in the row:
+//   _review_notes  [{at, role, text}]                         newest last
+//   _review_log    [{at, role, items: [{f, from, to}]}]       a reviewer's changes within 30 minutes = one entry
+
+function imaEdJson_(t, found, col) {
+  try { var v = JSON.parse(imaEdStr_(imaEdGet_(t, found, col)) || '[]'); return Array.isArray(v) ? v : []; }
+  catch (e) { return []; }
+}
+
+/** Writes a JSON list in its column, dropping the oldest entries above ~45,000 characters (cell limit 50,000). */
+function imaEdPutJson_(t, found, col, list) {
+  var s = JSON.stringify(list);
+  while (s.length > 45000 && list.length > 1) { list.shift(); s = JSON.stringify(list); }
+  imaEdSet_(t, found.row, col, s);
+  var c = t.col(col);
+  if (c >= 0) found.values[c] = s;
+}
+
+function imaEdReviewData_(t, found) {
+  if (found.role === 'client' || found.role === 'viewer') return undefined;
+  return { notes: imaEdJson_(t, found, '_review_notes'), log: imaEdJson_(t, found, '_review_log') };
+}
+
+function imaEdCut_(v) {
+  v = String(v || '');
+  return v.length > 300 ? v.slice(0, 300) + '…' : v;
+}
+
+/** Pure: adds the changes of a reviewer to the log (same reviewer within 30 minutes → the same entry). */
+function imaEdMergeLog_(log, role, items, now, nowMs) {
+  if (!items || !items.length) return log;
+  var last = log[log.length - 1];
+  var entry;
+  if (last && last.role === role && nowMs - (last.ms || 0) < 30 * 60 * 1000) {
+    entry = last;
+  } else {
+    entry = { at: now, role: role, items: [] };
+    log.push(entry);
+  }
+  entry.ms = nowMs;
+  entry.at = now;
+  items.forEach(function (it) {
+    var prev = null;
+    for (var i = 0; i < entry.items.length; i++) if (entry.items[i].f === it.f) prev = entry.items[i];
+    if (prev) prev.to = imaEdCut_(it.to);
+    else entry.items.push({ f: it.f, from: imaEdCut_(it.from), to: imaEdCut_(it.to) });
+  });
+  entry.items = entry.items.filter(function (it) { return it.from !== it.to; }); // changed and changed back
+  if (!entry.items.length) log.splice(log.indexOf(entry), 1);
+  return log;
+}
+
+function imaEdLog_(t, found, items) {
+  if (found.role === 'client' || found.role === 'viewer' || !items || !items.length) return;
+  var log = imaEdMergeLog_(imaEdJson_(t, found, '_review_log'), found.role, items, imaEdNow_(), Date.now());
+  imaEdPutJson_(t, found, '_review_log', log);
+}
+
+/** A note in the box shared by the journalist and the designer. */
+function imaEdAddNote_(t, found, text) {
+  if (found.role === 'client' || found.role === 'viewer') return { ok: false, error: 'locked' };
+  text = String(text || '').replace(/\r\n/g, '\n').trim().slice(0, 1500);
+  if (!text) return { ok: false, error: 'bad_request' };
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    found.values = t.sh.getRange(found.row, 1, 1, t.head.length).getValues()[0];
+    var notes = imaEdJson_(t, found, '_review_notes');
+    notes.push({ at: imaEdNow_(), role: found.role, text: text });
+    imaEdPutJson_(t, found, '_review_notes', notes);
+  } finally { lock.releaseLock(); }
+  return { ok: true, review: imaEdReviewData_(t, found) };
+}
+
+// --- reserved page for the reviewers: Google sign-in (AGO 18/12) ---------------------------------------
+// The page /revisione/ signs in with Google (Google Identity Services, client id in Lists → google_client_id)
+// and sends the ID token as "g". The journalist, the designer (IMA_ED.REVIEWERS or Lists journalist_email /
+// designer_email) and the superadmins (IMA_ED.ADMINS, Lists admin_email) edit; every other @bfcmedia.com account
+// only looks (role "viewer": no notes, no change log, no change).
+
+function imaEdGoogle_(idToken) {
+  if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(idToken)) return { ok: false, error: 'google' };
+  var clientId = imaEdSetting_(imaEdSs_(), 'google_client_id');
+  if (!clientId) return { ok: false, error: 'setup' };
+  var cache = CacheService.getScriptCache();
+  var key = 'g' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, idToken));
+  var email = cache.get(key);
+  if (!email) {
+    var res = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(idToken), { muteHttpExceptions: true });
+    if (res.getResponseCode() !== 200) return { ok: false, error: 'google' };
+    var info = JSON.parse(res.getContentText());
+    if (info.aud !== clientId || String(info.email_verified) !== 'true' || Number(info.exp) * 1000 < Date.now()) return { ok: false, error: 'google' };
+    email = String(info.email).toLowerCase();
+    cache.put(key, email, Math.max(60, Math.min(3000, Number(info.exp) - Math.floor(Date.now() / 1000))));
+  }
+  var role = imaEdRoleOf_(email);
+  if (!role) return { ok: false, error: 'forbidden', email: email };
+  return { ok: true, email: email, role: role };
+}
+
+/** Pure-ish: the role of a Google account on the reserved page, '' when it has no access. */
+function imaEdRoleOf_(email) {
+  var ss = imaEdSs_();
+  email = String(email).toLowerCase();
+  var list = function (v) { return String(v || '').toLowerCase().split(/[\s,;]+/).filter(String); };
+  if (IMA_ED.ADMINS.concat(list(imaEdSetting_(ss, 'admin_email'))).indexOf(email) >= 0) return 'admin';
+  if ([IMA_ED.REVIEWERS.journalist].concat(list(imaEdSetting_(ss, 'journalist_email'))).map(String).map(function (s) { return s.toLowerCase(); }).indexOf(email) >= 0) return 'journalist';
+  if ([IMA_ED.REVIEWERS.designer].concat(list(imaEdSetting_(ss, 'designer_email'))).map(String).map(function (s) { return s.toLowerCase(); }).indexOf(email) >= 0) return 'designer';
+  if (IMA_ED.VIEWER_DOMAIN && email.slice(-(IMA_ED.VIEWER_DOMAIN.length + 1)) === '@' + IMA_ED.VIEWER_DOMAIN) return 'viewer';
+  return '';
+}
+
+/** Row of a card by id (+ edition when given). */
+function imaEdFindCard_(t, id, edition) {
+  if (!id) return null;
+  var data = t.sh.getDataRange().getValues();
+  var cId = t.col('id'), cEd = t.col('edition');
+  for (var r = 1; r < data.length; r++) {
+    if (String(data[r][cId]) === id && (!edition || String(data[r][cEd]) === edition)) return { row: r + 1, role: '', values: data[r] };
+  }
+  return null;
+}
+
+/** The list of every card for the reserved page. */
+function imaEdDash_(t, who) {
+  var data = t.sh.getDataRange().getValues();
+  var g = function (row, n) { var c = t.col(n); return c < 0 ? '' : imaEdStr_(row[c]); };
+  var cards = [];
+  for (var r = 1; r < data.length; r++) {
+    var row = data[r];
+    if (!g(row, 'name') && !g(row, 'id')) continue;
+    var notes = [], log = [];
+    try { notes = JSON.parse(g(row, '_review_notes') || '[]'); } catch (e) { /* broken cell */ }
+    try { log = JSON.parse(g(row, '_review_log') || '[]'); } catch (e) { /* broken cell */ }
+    var last = log.length ? log[log.length - 1] : null;
+    cards.push({
+      id: g(row, 'id'), edition: g(row, 'edition'), name: g(row, 'name'), status: g(row, 'status'), package: g(row, 'package'),
+      sector: g(row, 'sector'), updated_at: g(row, '_updated_at'), contact: g(row, '_client_contact_name'),
+      commerciale: g(row, '_commerciale'), client_approved_on: g(row, '_client_approved_on'),
+      journalist_approved_on: g(row, '_journalist_approved_on'), designer_approved_on: g(row, '_designer_approved_on'),
+      // the notes and the changes of the reviewers: never to the read-only colleagues
+      notes: who.role === 'viewer' ? 0 : notes.length,
+      last_note: who.role !== 'viewer' && notes.length ? notes[notes.length - 1] : null,
+      last_change: who.role !== 'viewer' && last ? { at: last.at, role: last.role, count: (last.items || []).length } : null,
+    });
+  }
+  return { ok: true, email: who.email, role: who.role, cards: cards };
 }
 
 /** State of the row as it is now in the sheet (after the writes of this request). */

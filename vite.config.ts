@@ -7,7 +7,8 @@ export default defineConfig({
     target: 'es2022',
     sourcemap: true,
     // two pages: the yearbook (index.html) and the card editor for the companies (edit/index.html, src/editor/)
-    rollupOptions: { input: { main: resolve(__dirname, 'index.html'), edit: resolve(__dirname, 'edit/index.html') } },
+    // + the reserved page of the reviewers (revisione/index.html, AGO 18/12)
+    rollupOptions: { input: { main: resolve(__dirname, 'index.html'), edit: resolve(__dirname, 'edit/index.html'), revisione: resolve(__dirname, 'revisione/index.html') } },
   },
   plugins: [
     VitePWA({
@@ -37,9 +38,9 @@ export default defineConfig({
         // + the card data (a few KB): at the first visit the data is fetched before the service worker
         // is active, so without this the yearbook would be empty offline.
         globPatterns: ['**/*.{js,css,html,svg,woff2}', 'icons/*.png', 'data/**/*.json', 'img/*/manifest.json'],
-        globIgnores: ['**/img/**/*.{webp,jpg,jpeg,png,svg}', '**/company/**', 'edit/**', 'assets/edit-*', '**/*cyrillic*', '**/*greek*', '**/*vietnamese*'],
+        globIgnores: ['**/img/**/*.{webp,jpg,jpeg,png,svg}', '**/company/**', 'edit/**', 'assets/edit-*', 'revisione/**', 'assets/revisione-*', 'assets/google-*', 'assets/api-*', '**/*cyrillic*', '**/*greek*', '**/*vietnamese*'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/edit(\/|$)/, /^\/img\//, /^\/data\//, /^\/sitemap\.xml$/, /^\/robots\.txt$/],
+        navigateFallbackDenylist: [/^\/edit(\/|$)/, /^\/revisione(\/|$)/, /^\/img\//, /^\/data\//, /^\/sitemap\.xml$/, /^\/robots\.txt$/],
         runtimeCaching: [
           {
             // Card data: shown from cache at once, refreshed in the background.

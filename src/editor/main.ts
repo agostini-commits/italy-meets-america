@@ -19,13 +19,19 @@ import { companyCard } from '../views/company';
 import { SOCIAL_ICONS, SOCIAL_LABEL } from '../lib/icons';
 import { SOCIALS } from '../schema';
 import type { Edition } from '../types';
-import { mockApi, remoteApi, type Api, type Loaded, type Role, type State } from './api';
+import { mockApi, remoteApi, type Api, type Loaded, type Review, type Role, type State } from './api';
+import { forget, savedToken } from './google';
 import { FIELD, SECTIONS, SLOT_LABEL, type Field, type Slot } from './fields';
 import { check, fieldLabel, previewCompany, previewImages, type Check } from './preview';
 
 const params = new URLSearchParams(location.search);
 const mock = params.get('mock');
-const api: Api = mock ? mockApi((['journalist', 'designer'].includes(mock) ? mock : 'client') as Role, params.has('empty') || mock === 'new') : remoteApi(params.get('k') ?? '');
+// ?card=<id>&ed=<edition>: a card opened from the reserved page with the Google sign-in (AGO 18/12)
+const card = params.get('card');
+const gToken = card ? savedToken() : null;
+const api: Api = mock ? mockApi((['journalist', 'designer', 'admin', 'viewer'].includes(mock) ? mock : 'client') as Role, params.has('empty') || mock === 'new')
+  : card ? remoteApi({ g: () => savedToken() ?? gToken ?? '', card, edition: params.get('ed') ?? '' }) : remoteApi(params.get('k') ?? '');
+const toSignIn = () => location.replace(`/revisione/?next=${encodeURIComponent(location.pathname + location.search)}`);
 /** generic link (AGO 16/12): /edit/?invito=<code> → an empty card; the first save creates the row and the token */
 const invite = mock === 'new' ? 'mock' : params.get('invito');
 let isNew = false;
@@ -41,7 +47,9 @@ let state: State;
 const images: Partial<Record<Slot, { url: string; svg?: boolean; width?: number; height?: number }>> = {};
 let result: Check = { problems: [], notices: [], team: [] };
 
-const ROLE_LABEL: Record<Role, string> = { client: 'Cliente', journalist: 'Giornalista', designer: 'Grafica' };
+const ROLE_LABEL: Record<Role, string> = { client: 'Cliente', journalist: 'Giornalista', designer: 'Grafica', admin: 'Superadmin', viewer: 'Sola lettura' };
+const WHO: Record<Role, string> = { client: 'Cliente', journalist: 'Giornalista · Ravenna', designer: 'Grafica · Dalla Paola', admin: 'Superadmin · Agostini', viewer: 'Collega' };
+let team: Review = { notes: [], log: [] };
 const STATUS_LABEL: Record<string, string> = {
   draft: 'Bozza', to_client: 'Da compilare', in_review: 'In revisione Forbes Italia', new: 'Nuova scheda', approved: 'Approvata', published: 'Pubblicata',
 };
@@ -50,9 +58,13 @@ const STATUS_LABEL: Record<string, string> = {
 
 async function start() {
   if (invite && !params.get('k')) return startNew();
-  if (!mock && !params.get('k')) return fatal('Link non valido', 'Usate il link personale ricevuto via email da Forbes Italia.');
+  if (card && !mock && !gToken) return toSignIn();
+  if (!mock && !params.get('k') && !card) return fatal('Link non valido', 'Usate il link personale ricevuto via email da Forbes Italia.');
   const res = await api.load();
   if (!res.ok) {
+    if (res.error === 'google') { forget(); return toSignIn(); }
+    if (res.error === 'forbidden') return fatal('Accesso non consentito', 'Questo account Google non è tra i revisori di Italy meets America.');
+    if (card && res.error === 'link') return fatal('Scheda non trovata', 'La scheda non c’è più nel foglio o ha cambiato id. Tornate alla pagina dei revisori.');
     if (res.error === 'link') return fatal('Link non valido', 'Il link non è corretto o è stato sostituito. Scrivete a Forbes Italia per riceverne uno nuovo.');
     if (res.error === 'setup') return fatal('Editor non ancora attivo', 'Il collegamento con il foglio dati non è configurato (EDITOR_API_URL).');
     return fatal('Connessione non riuscita', 'Controllate la connessione e ricaricate la pagina.');
@@ -60,6 +72,7 @@ async function start() {
   data = res;
   values = { ...res.fields };
   state = res.state;
+  if (res.review) team = res.review;
   if (res.role === 'client' && params.get('k')) remember(params.get('k')!);
   show();
   for (const slot of slots()) if (values[slot]) void loadImage(slot);
@@ -93,6 +106,7 @@ function show() {
   root.innerHTML = layout().value;
   bind();
   refresh();
+  drawReview();
 }
 
 function fatal(title: string, text: string) {
@@ -105,7 +119,9 @@ const slots = (): Slot[] => {
 };
 /** client: until it approves; journalist and designer: while the card is in review (AGO 18/12) */
 const editable = () => !state.locked;
-const reviewer = () => data.role !== 'client';
+const reviewer = () => data.role !== 'client' && data.role !== 'viewer';
+/** AGO 18/12: every @bfcmedia.com colleague can look at the cards (no notes, no changes, nothing to save) */
+const viewer = () => data.role === 'viewer';
 
 // --- layout ---------------------------------------------------------------------------------------
 
@@ -131,7 +147,7 @@ function layout(): Raw {
       </section>
       <section class="ed-form" aria-label="Modulo">
         <div data-banner></div>
-        ${data.role !== 'client' ? reviewPanel() : ''}
+        ${viewer() ? html`${card ? html`<p class="ed-back"><a href="/revisione/">← Tutte le schede</a></p>` : ''}` : data.role !== 'client' ? reviewPanel() : ''}
         <div class="ed-summary" data-summary></div>
         <form data-form novalidate>
           ${(isNew ? [...SECTIONS].sort((a, b) => Number(b.id === 'contact') - Number(a.id === 'contact')) : SECTIONS).map((s) => html`
@@ -153,7 +169,7 @@ function layout(): Raw {
             </div>
             <p class="ed-saved-note" data-saved-note role="status"></p>
             <p class="ed-approve-note" data-approve-note></p>
-          </div>` : html`
+          </div>` : viewer() ? '' : html`
           <div class="ed-approve ed-approve-review">
             <button type="button" class="ed-btn ed-btn-save" data-save-now>Salva le modifiche</button>
             <p class="ed-saved-note" data-saved-note role="status"></p>
@@ -229,20 +245,75 @@ function uploadField(slot: Slot): Raw {
 }
 
 function reviewPanel(): Raw {
+  const admin = data.role === 'admin';
   return html`
+    ${card ? html`<p class="ed-back"><a href="/revisione/">← Tutte le schede</a></p>` : ''}
     <div class="ed-review" data-review>
       <h2>Revisione · ${ROLE_LABEL[data.role]}</h2>
-      <p>Il cliente ha approvato la scheda. Potete <b>correggere testi e immagini</b> direttamente nel modulo e premere <b>Salva le modifiche</b>: il cliente vede la scheda aggiornata ma non può più modificarla. Ogni modifica azzera le approvazioni già date, che vanno ridate.</p>
-      <p>Quando giornalista e grafica approvano entrambi, il cliente e il suo commerciale ricevono un’email di conferma.</p>
+      ${admin
+        ? html`<p>Come superadmin potete <b>modificare la scheda in qualsiasi momento</b>, anche prima dell’approvazione del cliente. Ogni modifica azzera le approvazioni di giornalista e grafica già date.</p>`
+        : html`<p>Dopo l’approvazione del cliente potete <b>correggere testi e immagini</b> direttamente nel modulo e premere <b>Salva le modifiche</b>: il cliente vede la scheda aggiornata ma non può più modificarla. Ogni modifica azzera le approvazioni già date, che vanno ridate.</p>
+          <p>Quando giornalista e grafica approvano entrambi, il cliente e il suo commerciale ricevono un’email di conferma.</p>`}
       <ul class="ed-approvals" data-approvals></ul>
-      <label for="f-note" class="ed-label">Note per il cliente (se chiedete modifiche)</label>
-      <textarea id="f-note" rows="3" data-note placeholder="Es. Accorciare la presentazione, la foto è troppo scura…"></textarea>
-      <div class="ed-review-actions">
-        <button type="button" class="ed-btn" data-review-go="changes">Chiedi modifiche al cliente</button>
-        <button type="button" class="ed-btn ed-btn-primary" data-review-go="approve">Approva</button>
-      </div>
-      <p class="ed-msg" data-review-msg></p>
+      ${admin ? '' : html`
+        <label for="f-note" class="ed-label">Note per il cliente (se chiedete modifiche)</label>
+        <textarea id="f-note" rows="3" data-note placeholder="Es. Accorciare la presentazione, la foto è troppo scura…"></textarea>
+        <div class="ed-review-actions">
+          <button type="button" class="ed-btn" data-review-go="changes">Chiedi modifiche al cliente</button>
+          <button type="button" class="ed-btn ed-btn-primary" data-review-go="approve">Approva</button>
+        </div>
+        <p class="ed-msg" data-review-msg></p>`}
+    </div>
+    <div class="ed-team-box">
+      <h3>Note condivise <span class="ed-muted">giornalista e grafica · il cliente non le vede</span></h3>
+      <ol class="ed-notes" data-notes></ol>
+      <label for="f-team-note" class="ed-label">Nuova nota</label>
+      <textarea id="f-team-note" rows="2" data-team-note placeholder="Es. Ho accorciato la presentazione: controlla che stia nella pagina."></textarea>
+      <div class="ed-review-actions"><button type="button" class="ed-btn" data-team-note-go>Aggiungi nota</button></div>
+      <p class="ed-msg" data-team-note-msg></p>
+    </div>
+    <div class="ed-team-box">
+      <h3>Modifiche fatte <span class="ed-muted">campo per campo, prima → dopo</span></h3>
+      <div class="ed-log" data-log></div>
     </div>`;
+}
+
+/** The two boxes of the reviewers: shared notes and the changes of each one (AGO 18/12). */
+function drawReview() {
+  const notesEl = $('[data-notes]');
+  if (!notesEl) return;
+  notesEl.innerHTML = (team.notes.length
+    ? html`${[...team.notes].reverse().map((n) => html`<li class="is-${n.role}"><span class="ed-who">${WHO[n.role] ?? n.role} · ${n.at}</span>${n.text}</li>`)}`
+    : html`<li class="ed-empty">Nessuna nota.</li>`).value;
+  const roles: Role[] = ['journalist', 'designer', ...(team.log.some((e) => e.role === 'admin') ? ['admin' as Role] : [])];
+  const short = (v: string) => (v ? (v.length > 90 ? `${v.slice(0, 90)}…` : v) : '(vuoto)');
+  $('[data-log]')!.innerHTML = html`${roles.map((r) => {
+    const entries = team.log.filter((e) => e.role === r).reverse();
+    return html`<section class="ed-log-col is-${r}"><h4>${WHO[r]}</h4>
+      ${entries.length ? entries.map((e) => html`<div class="ed-log-entry"><span class="ed-who">${e.at}</span>
+        <ul>${e.items.map((it) => html`<li><b>${fieldLabel(it.f)}</b>: <del>${short(it.from)}</del> → <ins>${short(it.to)}</ins></li>`)}</ul></div>`)
+        : html`<p class="ed-empty">Nessuna modifica.</p>`}
+    </section>`;
+  })}`.value;
+}
+
+async function addTeamNote() {
+  const ta = $<HTMLTextAreaElement>('[data-team-note]')!;
+  const msg = $('[data-team-note-msg]')!;
+  const text = ta.value.trim();
+  if (!text) { msg.textContent = 'Scrivete la nota.'; return; }
+  const btn = $<HTMLButtonElement>('[data-team-note-go]')!;
+  btn.disabled = true;
+  msg.textContent = 'Invio…';
+  const res = await api.note(text);
+  btn.disabled = false;
+  if (res.ok) {
+    reloginOpen = false;
+    team = res.review;
+    ta.value = '';
+    msg.textContent = '';
+    drawReview();
+  } else msg.textContent = 'Nota non salvata: riprovate.';
 }
 
 // --- behaviour ------------------------------------------------------------------------------------
@@ -318,6 +389,7 @@ function bind() {
   });
 
   $('[data-approve]')?.addEventListener('click', () => void approve());
+  $('[data-team-note-go]')?.addEventListener('click', () => void addTeamNote());
   $('[data-save-now]')?.addEventListener('click', () => void saveNow());
   for (const b of $$('[data-review-go]')) b.addEventListener('click', () => void review(b.dataset.reviewGo as 'approve' | 'changes'));
 
@@ -354,6 +426,7 @@ function note(text: string) {
 const dirty = new Set<string>();
 let timer = 0;
 let saving = false;
+let reloginOpen = false;
 
 function schedule(key: string) {
   if (!editable()) return;
@@ -379,6 +452,8 @@ async function flush(): Promise<boolean> {
   saving = false;
   if (res.ok) {
     if (res.state) state = res.state; // a reviewer's change clears the review approvals
+    if (res.review) { team = res.review; drawReview(); }
+    reloginOpen = false;
     setSave(`Salvato alle ${res.saved_at.slice(-5)}`, 'ok');
     if (reviewer()) refresh();
     return true;
@@ -389,6 +464,11 @@ async function flush(): Promise<boolean> {
     dirty.clear();
     refresh();
     setSave(state.status === 'in_review' ? 'Scheda approvata: in revisione' : 'Scheda non modificabile', 'ok');
+  } else if (res.error === 'google') {
+    // the Google sign-in lasts one hour: a new one in another tab, then the changes are saved by themselves
+    setSave('Accesso Google scaduto: accedete di nuovo nella scheda che si è aperta. Le modifiche restano qui e si salvano dopo.', 'error');
+    if (!reloginOpen) { reloginOpen = true; window.open('/revisione/?rinnova=1', '_blank'); }
+    timer = window.setTimeout(() => void flush(), 5000);
   } else {
     setSave('Non salvato: controllate la connessione. Riprovo…', 'error');
     timer = window.setTimeout(() => void flush(), 5000);
@@ -495,6 +575,7 @@ async function upload(slot: Slot, file: File) {
   if (res.ok) {
     values[slot] = res.file;
     lost.delete(slot);
+    if (res.review) { team = res.review; drawReview(); }
     setSave('Immagine salvata', 'ok');
   } else {
     msg.textContent = res.error === 'locked' ? 'Scheda bloccata.' : res.error === 'size' ? 'File troppo grande.' : 'Caricamento non riuscito: riprovate.';
@@ -800,6 +881,9 @@ function banner(): Raw {
       <span class="ed-link-row"><input readonly value="${created.link}" aria-label="Link personale" /><button type="button" class="ed-btn" data-copy>Copia</button></span></div>`;
   }
   if (data.role === 'client') return html`<div class="ed-banner">Compilate i campi: l’anteprima della scheda si aggiorna mentre scrivete. Potete premere <b>Salva</b> in qualsiasi momento e tornare un altro giorno con lo stesso link: ritroverete tutto (il lavoro si salva comunque anche da solo). Quando è tutto completo, premete <b>Approva la scheda</b>.</div>`;
+  if (data.role === 'admin') return html``;
+  if (viewer()) return html`<div class="ed-banner is-done">Stato attuale: <b>${STATUS_LABEL[state.status] ?? state.status}</b>. Vista interna in <b>sola lettura</b>: le modifiche le fanno il cliente, la giornalista e la grafica.</div>`;
+  if (state.status === 'draft' || state.status === 'to_client') return html`<div class="ed-banner is-done">Stato attuale: <b>${STATUS_LABEL[state.status] ?? state.status}</b>. Il cliente non l’ha ancora approvata: potrete modificarla e approvarla dopo la sua approvazione.</div>`;
   if (state.status !== 'in_review') return html`<div class="ed-banner is-done">Stato attuale: <b>${STATUS_LABEL[state.status] ?? state.status}</b>. Non c’è nulla da rivedere.</div>`;
   return html``;
 }
