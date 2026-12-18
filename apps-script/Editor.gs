@@ -57,7 +57,7 @@ var IMA_ED = {
     '_journalist_approved_on', '_designer_approved_on', '_internal_notes', '_updated_at', '_commerciale', '_commerciale_email'],
   ROLES: { journalist: 'the journalist', designer: 'the graphic designer' },
   // AGO 16/12: always these two (also in Lists journalist_email / designer_email)
-  REVIEWERS: { journalist: 'ravenna@bfcmedia.com', designer: 'grafica@bfcmedia.com' },
+  REVIEWERS: { journalist: 'ravenna@bfcmedia.com', designer: 'dallapaola@bfcmedia.com' },
   // Same limits as src/schema.ts (LIMITS)
   MAX: { headline: 32, intro: 730, mission: 60, vision: 60, quote: 90, who_should_connect: 120, what_to_discover: 120,
     signature: 40, us_event_name: 60, what_they_bring: 250, photo_alt: 125 },
@@ -96,7 +96,7 @@ function imaEditorHandle_(req) {
 
   switch (req.action) {
     case 'load': return imaEdLoad_(t, found);
-    case 'save': return imaEdSave_(t, found, req.fields || {});
+    case 'save': return imaEdSave_(t, found, req.fields || {}, !!req.manual);
     case 'upload': return imaEdUpload_(t, found, req);
     case 'image': return imaEdImage_(t, found, String(req.slot || ''));
     case 'place': return imaEdPlace_(t, found, String(req.link || ''));
@@ -201,7 +201,9 @@ function imaEdState_(t, found) {
   var status = imaEdStr_(imaEdGet_(t, found, 'status'));
   return {
     status: status,
-    locked: found.role === 'client' ? IMA_ED.EDITABLE.indexOf(status) < 0 : true,
+    // AGO 18/12: after the client's approval the journalist and the designer can edit the card (in_review);
+    // the client keeps seeing it, read only.
+    locked: found.role === 'client' ? IMA_ED.EDITABLE.indexOf(status) < 0 : status !== 'in_review',
     client_approved_on: imaEdStr_(imaEdGet_(t, found, '_client_approved_on')),
     journalist_approved_on: imaEdStr_(imaEdGet_(t, found, '_journalist_approved_on')),
     designer_approved_on: imaEdStr_(imaEdGet_(t, found, '_designer_approved_on')),
@@ -253,21 +255,40 @@ function imaEdWrite_(t, found, fields) {
   return refused;
 }
 
-function imaEdSave_(t, found, fields) {
-  if (found.role !== 'client') return { ok: false, error: 'locked' };
+function imaEdSave_(t, found, fields, manual) {
   var state = imaEdState_(t, found);
   if (state.locked) return { ok: false, error: 'locked', state: state };
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
     var refused = imaEdWrite_(t, found, fields);
-    return { ok: true, saved_at: imaEdNow_(), refused: refused };
+    if (found.role !== 'client') imaEdReviewerEdited_(t, found, manual);
+    return { ok: true, saved_at: imaEdNow_(), refused: refused, state: imaEdFresh_(t, found) };
   } finally { lock.releaseLock(); }
+}
+
+/**
+ * A change by the journalist or the designer clears both review approvals: the card the other one approved is
+ * not the same card any more (AGO 18/12). "Salva" writes a line in the notes.
+ */
+function imaEdReviewerEdited_(t, found, manual) {
+  var cleared = [];
+  ['journalist', 'designer'].forEach(function (r) {
+    if (imaEdStr_(imaEdGet_(t, found, '_' + r + '_approved_on'))) {
+      imaEdSet_(t, found.row, '_' + r + '_approved_on', '');
+      found.values[t.col('_' + r + '_approved_on')] = '';
+      cleared.push(r);
+    }
+  });
+  if (manual || cleared.length) {
+    imaEdNote_(t, found, imaEdNow_() + ' edited by ' + IMA_ED.ROLES[found.role] +
+      (cleared.length ? ' (approval of ' + cleared.join(' and ') + ' cleared)' : ''));
+  }
 }
 
 /** Upload of photo, logo or portfolio photo: a new file in the photo folder, the old one to the bin. */
 function imaEdUpload_(t, found, req) {
-  if (found.role !== 'client' || imaEdState_(t, found).locked) return { ok: false, error: 'locked' };
+  if (imaEdState_(t, found).locked) return { ok: false, error: 'locked' };
   var slot = String(req.slot || '');
   if (IMA_ED.IMAGE_SLOTS.indexOf(slot) < 0) return { ok: false, error: 'bad_request' };
   var mime = String(req.mime || '');
@@ -289,6 +310,7 @@ function imaEdUpload_(t, found, req) {
     var old = imaEdStr_(imaEdGet_(t, found, slot));
     imaEdSet_(t, found.row, slot, name);
     imaEdSet_(t, found.row, '_updated_at', imaEdNow_());
+    if (found.role !== 'client') imaEdReviewerEdited_(t, found, true);
     // the previous file goes to the bin only if the editor made it (same company, same slot)
     if (old && old !== name && old.indexOf(id + '-' + slot.replace('_', '') + '-') === 0) {
       var prev = imaFindFile_(folder, old);
@@ -330,7 +352,7 @@ function imaEdImage_(t, found, slot) {
 
 /** Google Maps link of the headquarters → city, region, street, postcode and city, country (Form.gs). */
 function imaEdPlace_(t, found, link) {
-  if (found.role !== 'client' || imaEdState_(t, found).locked) return { ok: false, error: 'locked' };
+  if (imaEdState_(t, found).locked) return { ok: false, error: 'locked' };
   if (!/^https:\/\/(www\.)?(google\.[a-z.]+\/maps|maps\.google\.[a-z.]+|maps\.app\.goo\.gl|goo\.gl\/maps)/.test(link)) return { ok: false, error: 'maps' };
   var place = imaPlaceFromMaps_(link, imaEdLists_(t.ss).regions);
   if (!place.fields || !place.fields.city) return { ok: false, error: 'maps', message: place.note };
@@ -394,7 +416,8 @@ function imaEdApprove_(t, found, fields) {
         htmlBody: imaEdMail_('Ciao,',
           '<b>' + imaEdEsc_(values.name) + '</b> ha approvato la sua scheda dello yearbook Italy meets America.<br>' +
           'Ti chiediamo la revisione come ' + (role === 'journalist' ? '<b>giornalista</b>' : '<b>grafica</b>') +
-          ': quando approvate entrambi, il cliente e il suo commerciale ricevono un\'email di conferma e la scheda andrà online con la prossima pubblicazione.',
+          '. Potete correggere testi e immagini direttamente nella scheda e salvare (ogni modifica azzera le approvazioni già date, che vanno ridate). ' +
+          'Quando approvate entrambi, il cliente e il suo commerciale ricevono un\'email di conferma e la scheda andrà online con la prossima pubblicazione.',
           imaEdLink_(t.ss, tokens[role]), 'Apri la scheda da rivedere'),
       });
     } catch (err) { imaEdNote_(t, found, 'Review e-mail to ' + to + ' not sent: ' + err.message); }

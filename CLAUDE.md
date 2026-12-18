@@ -50,7 +50,7 @@ Handoff for Claude Code. Full documentation in README.md.
   (localStorage remembers it); same e-mail in the edition → no new row, link e-mailed. Max 40/hour (CacheService).
   Logo: always a place left of the name, empty when missing (dashed in the editor preview).
   Sales person (AGO 16/12): client picks `_commerciale` (Lists H names), script writes `_commerciale_email` (Lists I) and
-  cc's it on every e-mail to the client. Reviewers default ravenna@bfcmedia.com / grafica@bfcmedia.com (`IMA_ED.REVIEWERS`).
+  cc's it on every e-mail to the client. Reviewers default ravenna@bfcmedia.com / dallapaola@bfcmedia.com (`IMA_ED.REVIEWERS`). AGO 18/12: reviewers edit the card while in_review (save + upload; any reviewer change clears both review approvals, note in _internal_notes); client read only.
 - There is no HTML preview file (AGO 04/11): the visual reference is the PDF.
 - Mobile card (04/11): `src/views/company.ts` + `src/styles/card.css`; quote without quotation marks, as in the PDF.
 - Desktop (AGO 16/12, replaces option 1 of 04/11): two A4 portrait pages side by side, photo 50% / text 50%, like the

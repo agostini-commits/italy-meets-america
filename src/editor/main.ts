@@ -103,7 +103,9 @@ const slots = (): Slot[] => {
   const pkg = (PACKAGES as readonly string[]).includes(data.package) ? (data.package as keyof typeof PACKAGE_INFO) : 'corporate';
   return PACKAGE_INFO[pkg].portfolio ? ['photo', 'logo', 'gallery_1', 'gallery_2'] : ['photo', 'logo'];
 };
-const editable = () => data.role === 'client' && !state.locked;
+/** client: until it approves; journalist and designer: while the card is in review (AGO 18/12) */
+const editable = () => !state.locked;
+const reviewer = () => data.role !== 'client';
 
 // --- layout ---------------------------------------------------------------------------------------
 
@@ -151,7 +153,11 @@ function layout(): Raw {
             </div>
             <p class="ed-saved-note" data-saved-note role="status"></p>
             <p class="ed-approve-note" data-approve-note></p>
-          </div>` : ''}
+          </div>` : html`
+          <div class="ed-approve ed-approve-review">
+            <button type="button" class="ed-btn ed-btn-save" data-save-now>Salva le modifiche</button>
+            <p class="ed-saved-note" data-saved-note role="status"></p>
+          </div>`}
       </section>
     </div>
     <dialog class="ed-dialog" data-dialog>
@@ -226,7 +232,8 @@ function reviewPanel(): Raw {
   return html`
     <div class="ed-review" data-review>
       <h2>Revisione · ${ROLE_LABEL[data.role]}</h2>
-      <p>Il cliente ha approvato la scheda. Controllate testi e impaginazione nell’anteprima: quando giornalista e grafica approvano entrambi, il cliente e il suo commerciale ricevono un’email di conferma.</p>
+      <p>Il cliente ha approvato la scheda. Potete <b>correggere testi e immagini</b> direttamente nel modulo e premere <b>Salva le modifiche</b>: il cliente vede la scheda aggiornata ma non può più modificarla. Ogni modifica azzera le approvazioni già date, che vanno ridate.</p>
+      <p>Quando giornalista e grafica approvano entrambi, il cliente e il suo commerciale ricevono un’email di conferma.</p>
       <ul class="ed-approvals" data-approvals></ul>
       <label for="f-note" class="ed-label">Note per il cliente (se chiedete modifiche)</label>
       <textarea id="f-note" rows="3" data-note placeholder="Es. Accorciare la presentazione, la foto è troppo scura…"></textarea>
@@ -368,10 +375,12 @@ async function flush(): Promise<boolean> {
   dirty.clear();
   const fields = Object.fromEntries(keys.map((k) => [k, values[k] ?? '']));
   setSave('Salvataggio…', 'pending');
-  const res = await api.save(fields);
+  const res = await api.save(fields, manualSave);
   saving = false;
   if (res.ok) {
+    if (res.state) state = res.state; // a reviewer's change clears the review approvals
     setSave(`Salvato alle ${res.saved_at.slice(-5)}`, 'ok');
+    if (reviewer()) refresh();
     return true;
   }
   keys.forEach((k) => dirty.add(k));
@@ -391,6 +400,8 @@ async function flush(): Promise<boolean> {
  * "Salva" (AGO 16/12): the work is saved anyway while typing, but the client wants to see it saved before
  * leaving and coming back another day. Sends every field of the form, then says so in words.
  */
+let manualSave = false;
+
 async function saveNow() {
   if (!editable()) return;
   const btn = $<HTMLButtonElement>('[data-save-now]')!;
@@ -400,9 +411,17 @@ async function saveNow() {
   out.textContent = '';
   while (saving) await new Promise((r) => setTimeout(r, 200)); // an autosave is running: wait for it
   for (const f of SECTIONS.flatMap((x) => x.fields)) dirty.add(f.key);
+  manualSave = true;
   const ok = await flush();
+  manualSave = false;
   btn.disabled = false;
-  btn.textContent = 'Salva';
+  btn.textContent = reviewer() ? 'Salva le modifiche' : 'Salva';
+  if (reviewer()) {
+    out.dataset.kind = ok ? 'ok' : 'error';
+    out.textContent = ok ? `Modifiche salvate alle ${new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}: il cliente vede la scheda aggiornata. Ricordate di premere «Approva» in alto.`
+      : 'Salvataggio non riuscito: controllate la connessione e premete di nuovo «Salva le modifiche».';
+    return;
+  }
   const missing = new Set(result.problems.map((p) => p.field)).size;
   out.dataset.kind = ok ? 'ok' : 'error';
   out.textContent = ok
@@ -576,6 +595,7 @@ async function review(decision: 'approve' | 'changes') {
   if (decision === 'changes' && !noteText) { msg.textContent = 'Scrivete nelle note cosa deve correggere il cliente.'; return; }
   for (const b of $$<HTMLButtonElement>('[data-review-go]')) b.disabled = true;
   msg.textContent = 'Invio…';
+  if (dirty.size && !(await flush())) { msg.textContent = 'Le modifiche non sono state salvate: riprovate.'; refresh(); return; }
   const res = await api.review(decision, noteText);
   if (res.ok) {
     state = res.state;
@@ -657,13 +677,13 @@ function draw() {
   const total = countRequired();
   const missing = new Set(result.problems.map((p) => p.field)).size;
   const done = Math.max(0, total - missing);
-  $('[data-summary]')!.innerHTML = (data.role === 'client' && can
+  $('[data-summary]')!.innerHTML = (can
     ? html`
       <div class="ed-progress"><div><b>${done}</b> di ${total} campi completi</div><div class="ed-progress-bar"><span style="${raw(`width:${Math.round((done / total) * 100)}%`)}"></span></div></div>
       ${missing
         ? html`<details class="ed-missing" ${raw(missing <= 8 ? 'open' : '')}><summary>${missing === 1 ? 'Manca 1 campo' : `Mancano ${missing} campi`}</summary>
             <ul>${result.problems.map((p) => html`<li><a href="#" data-go="${p.field}">${fieldLabel(p.field)}</a>: ${p.message}</li>`)}</ul></details>`
-        : html`<p class="ed-complete">Tutto completo: controllate l’anteprima e premete «Approva la scheda».</p>`}
+        : html`<p class="ed-complete">${reviewer() ? 'Tutto completo.' : 'Tutto completo: controllate l’anteprima e premete «Approva la scheda».'}</p>`}
       ${result.team.length ? html`<p class="ed-team">${result.team.map((p) => p.message).join(' · ')}</p>` : ''}`
     : html``).value;
   const btn = $<HTMLButtonElement>('[data-approve]');
